@@ -19,6 +19,7 @@ export default function Tanks() {
   const [error, setError] = useState<TanksSceneError | null>(null)
   const [generation, setGeneration] = useState(0)
   const [paused, setPaused] = useState(() => captureOpening || window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [shadows, setShadows] = useState(false)
   const [maxDepth, setMaxDepth] = useState(() => DevControls && !captureOpening ? readMaxDepth() : FISH_DEPTH.default)
   const [fishTraits, setFishTraits] = useState(() => DevControls && !captureOpening ? readFishTraits() : FISH_TRAITS)
   const [appliedFishTraits, setAppliedFishTraits] = useState(fishTraits)
@@ -33,8 +34,10 @@ export default function Tanks() {
   } | null>(null)
   const pausedRef = useRef(paused)
   const maxDepthRef = useRef(maxDepth)
+  const shadowsRef = useRef(shadows)
   pausedRef.current = paused
   maxDepthRef.current = maxDepth
+  shadowsRef.current = shadows
 
   useEffect(() => {
     let abandoned = false
@@ -44,7 +47,7 @@ export default function Tanks() {
     const restore = restoreRef.current
     const startingDepth = maxDepthRef.current
     const startingAppearance = restore?.appearance ?? (DevControls && !captureOpening ? readAppearance() : DEFAULT_APPEARANCE)
-    const showOpening = !restore && isDefaultAppearance(startingAppearance)
+    const showOpening = !restore && !shadowsRef.current && isDefaultAppearance(startingAppearance)
       && startingDepth === FISH_DEPTH.default && sameFishTraits(appliedFishTraits, FISH_TRAITS)
     setError(null); setFallbackEnvironment(false)
     if (!restore) {
@@ -77,6 +80,7 @@ export default function Tanks() {
       sceneRef.current = scene
       scene.setAppearance(startingAppearance)
       scene.setMaxDepth(maxDepthRef.current)
+      scene.setShadows(shadowsRef.current)
       if (restore) {
         scene.setView(restore.view)
         scene.setRenderQuality(restore.quality)
@@ -114,6 +118,7 @@ export default function Tanks() {
   }, [])
 
   useEffect(() => { if (revealed) sceneRef.current?.setPaused(paused) }, [paused, revealed])
+  useEffect(() => { sceneRef.current?.setShadows(shadows) }, [shadows])
   useEffect(() => {
     sceneRef.current?.setMaxDepth(maxDepth)
     if (DevControls && !captureOpening) saveMaxDepth(maxDepth)
@@ -155,6 +160,14 @@ export default function Tanks() {
           <circle cx="13" cy="8" r="1" />
           <circle cx="17" cy="4" r="1" />
           <path d="M3 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2 1 3 1.5M3 20c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2 1 3 1.5" />
+        </svg>
+      </button>
+      <button type="button" className="tanks-overlay-control" aria-label="Shadows" aria-pressed={shadows} title="Shadows"
+        onClick={() => setShadows(value => !value)}>
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <circle cx="12" cy="10" r="3.4" />
+          <path d="M12 2v2M12 16v2M4 10h2M18 10h2M6.3 4.3l1.4 1.4m8.6 8.6 1.4 1.4m0-11.4-1.4 1.4m-8.6 8.6-1.4 1.4M4 21h16" />
+          {!shadows && <path d="m3 3 18 18" />}
         </svg>
       </button>
       {DevControls && <Suspense fallback={null}>

@@ -82,6 +82,7 @@ export class TanksScene {
   private readonly detailedGpu: DetailedGpuSchool | null
   private readonly renderer: WebGLRenderer
   private readonly scene = new Scene()
+  private readonly sun = new DirectionalLight('#fff4d9', 2.1)
   private readonly underwater = new Group()
   private readonly camera = new PerspectiveCamera(40, 1, 0.1, 150)
   private readonly reflectionCamera = new PerspectiveCamera(40, 1, 0.1, 150)
@@ -183,7 +184,7 @@ export class TanksScene {
     this.renderer.setClearColor(this.darkWater)
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
-    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.enabled = false
     this.renderer.shadowMap.type = PCFSoftShadowMap
     this.renderer.shadowMap.autoUpdate = false
     this.renderer.localClippingEnabled = true
@@ -313,7 +314,7 @@ export class TanksScene {
       this.scene.add(this.nets.ties)
       this.underwater.add(this.nets.submerged)
       this.initialized = true
-      this.renderer.shadowMap.needsUpdate = true
+      this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
       this.lastFrame = performance.now()
       if (!document.hidden) this.renderer.setAnimationLoop(this.frame)
     } catch (error) {
@@ -322,6 +323,14 @@ export class TanksScene {
   }
 
   setPaused(value: boolean) { this.paused = value; this.physics?.suspend(value || document.hidden); this.accumulator = 0; this.lastFrame = performance.now(); this.dirty = true }
+  setShadows(enabled: boolean) {
+    const { shadowMap } = this.renderer
+    if (shadowMap.enabled === enabled) return
+    shadowMap.enabled = enabled
+    this.sun.castShadow = enabled
+    shadowMap.needsUpdate = enabled
+    this.dirty = true
+  }
   getSimulationRate() { return this.simulationRate }
   setSimulationRate(rate: number) {
     if (!Number.isFinite(rate)) return
@@ -418,7 +427,7 @@ export class TanksScene {
     if (!this.initialized || this.disposed) throw new Error('Wait for the scene to finish loading.')
     try {
       this.setViewport(width, height, 1, false)
-      this.renderer.shadowMap.needsUpdate = true
+      this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
       this.render()
       // Read in the same task as the render; preserving the drawing buffer is unnecessary.
       return this.renderer.domElement.toDataURL('image/webp', 0.92)
@@ -452,9 +461,8 @@ export class TanksScene {
 
   private addLighting() {
     this.scene.add(new HemisphereLight('#d5dfd7', '#34452b', 1.45), new AmbientLight('#9baa91', 0.3))
-    const sun = new DirectionalLight('#fff4d9', 2.1)
+    const sun = this.sun
     sun.position.set(-9, 19, -8)
-    sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     sun.shadow.camera.left = -20; sun.shadow.camera.right = 20
     sun.shadow.camera.top = 23; sun.shadow.camera.bottom = -23

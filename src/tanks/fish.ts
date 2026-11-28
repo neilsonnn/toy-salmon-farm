@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Color, DataTexture, DynamicDrawUsage, Float32BufferAttribute, FloatType, GLSL3, NearestFilter, RGBAFormat,
-  Camera, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Mesh, MeshLambertMaterial, PlaneGeometry,
+  Camera, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Mesh, MeshPhongMaterial, PlaneGeometry,
   Ray, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -276,7 +276,9 @@ const GPU_FISH_SHADER = /* glsl */ `
 
 function fishMaterial(poseTexture: { value: Texture }, poseColumns: number, gpu?: GpuFishUniforms, hasRoll = false) {
   const hasPitch = gpu?.uSchoolOrientation !== undefined
-  const material = new MeshLambertMaterial({ name: 'TanksFish', color: '#e6e6e6', vertexColors: true })
+  const material = new MeshPhongMaterial({
+    name: 'TanksFish', color: '#e6e6e6', vertexColors: true, specular: '#282725', shininess: 38,
+  })
   material.onBeforeCompile = shader => {
     shader.uniforms.uFoidPose = poseTexture
     shader.uniforms.uFoidPoseColumns = { value: poseColumns }
@@ -332,7 +334,7 @@ function fishMaterial(poseTexture: { value: Texture }, poseColumns: number, gpu?
         ` : ''}
       `)
   }
-  material.customProgramCacheKey = () => gpu ? `tanks-gpu-fish-matte-${hasPitch}-${hasRoll}` : 'tanks-cpu-fish-matte'
+  material.customProgramCacheKey = () => gpu ? `tanks-gpu-fish-phong-${hasPitch}-${hasRoll}` : 'tanks-cpu-fish-phong'
   return material
 }
 
