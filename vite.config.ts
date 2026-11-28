@@ -47,6 +47,15 @@ function sceneCapture(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), sceneCapture()],
+  // Bundle the renderer and lazy scene imports together at startup so opening
+  // the scene or Debug panel does not trigger a second dependency bundle.
+  optimizeDeps: {
+    include: [
+      'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime',
+      'three', 'three/addons/controls/OrbitControls.js', 'three/addons/geometries/RoundedBoxGeometry.js',
+      'three/addons/loaders/HDRLoader.js', 'three/addons/utils/BufferGeometryUtils.js',
+    ],
+  },
   server: { host: '127.0.0.1', fs: { strict: true, deny: ['**/.local/**', '**/.env*', '**/.git/**'] } },
   preview: { host: '127.0.0.1' },
   build: { sourcemap: false },

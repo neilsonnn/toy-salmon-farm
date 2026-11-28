@@ -1,4 +1,4 @@
-export type TanksErrorKind = 'context-unavailable' | 'context-lost' | 'shader' | 'loading' | 'render' | 'simulation'
+export type TanksErrorKind = 'context-unavailable' | 'context-lost' | 'shader' | 'loading' | 'render' | 'simulation' | 'fish-count' | 'gpu-unavailable'
 
 export class TanksSceneError extends Error {
   constructor(readonly kind: TanksErrorKind, message: string, readonly details = message) {
@@ -15,6 +15,8 @@ export function toTanksSceneError(reason: unknown, kind: TanksErrorKind = 'loadi
 
 export function sceneErrorMessage(error: TanksSceneError) {
   switch (error.kind) {
+    case 'fish-count': return error.message
+    case 'gpu-unavailable': return error.message
     case 'context-unavailable': return 'The browser could not start the scene’s graphics context. Please try opening it again.'
     case 'context-lost': return 'The graphics connection was interrupted. Please try opening the scene again.'
     case 'shader': return 'A rendering error prevented the scene from opening. Please try opening it again.'

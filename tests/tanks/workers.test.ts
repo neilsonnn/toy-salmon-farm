@@ -4,7 +4,9 @@ import { readFishState, STATE_STRIDE, writeFishState } from '../../src/tanks/phy
 
 describe('Parallel fish mechanics', () => {
   it('produces identical physical trajectories when independent pens are partitioned', () => {
-    const all = new FishSchool(52), main = new FishSchool(52, 1), outer = new FishSchool(52, 62)
+    const options = { mainPopulation: 144, fishTraits: { minSize: 0.52, maxSize: 0.91, minSpeed: 0.42, maxSpeed: 0.91 } }
+    const all = new FishSchool(52, undefined, options), main = new FishSchool(52, 1, options)
+    const outer = new FishSchool(52, (1 << PENS.length) - 2, options)
     for (let step = 0; step < 30; step++) {
       for (const school of [all, main, outer]) {
         if (step === 12) school.disturb(0.4, 0.2)
@@ -12,7 +14,7 @@ describe('Parallel fish mechanics', () => {
       }
     }
     for (let i = 0; i < all.count; i++) {
-      const shard = i < PENS[0].population ? main : outer
+      const shard = i < all.mainPopulation ? main : outer
       expect(shard.x[i]).toBe(all.x[i]); expect(shard.z[i]).toBe(all.z[i])
       expect(shard.heading[i]).toBe(all.heading[i]); expect(shard.phase[i]).toBe(all.phase[i])
       for (let k = 0; k < all.spines.packed.length; k++) {
@@ -31,6 +33,8 @@ describe('Parallel fish mechanics', () => {
     writeFishState(source, start, end, state); readFishState(target, start, end, state)
     expect(target.x.slice(0, start)).toEqual(original)
     expect(target.x.slice(start)).toEqual(source.x.slice(start))
+    expect(target.pitch.slice(start)).toEqual(source.pitch.slice(start))
+    expect(target.roll.slice(start)).toEqual(source.roll.slice(start))
     for (let k = 0; k < source.spines.packed.length; k++) {
       expect(target.spines.packed[k].slice(start * 4)).toEqual(source.spines.packed[k].slice(start * 4))
     }

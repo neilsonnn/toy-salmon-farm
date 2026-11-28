@@ -5,6 +5,31 @@
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .tanks-page button, .tanks-page summary, .tanks-page input { -webkit-tap-highlight-color: transparent; }
 .tanks-page :focus-visible { outline: 1px solid #ece9e2; outline-offset: 4px; }
+.tanks-quick-controls {
+  position: absolute;
+  z-index: 4;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 4px;
+}
+.tanks-overlay-control {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  filter: drop-shadow(0 1px 2px #000a);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tanks-overlay-control:hover, .tanks-overlay-control:active { opacity: 0.78; }
+.tanks-overlay-control:disabled { opacity: 0.55; cursor: default; }
 .tanks-error { position: absolute; z-index: 4; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: #18221de8; font-size: 14px; line-height: 1.6; text-align: center; }
 .tanks-error > p { max-width: 32em; margin: 0 0 20px; }
 .tanks-error button { padding: 8px 12px; border: 0; border-bottom: 1px solid #ece9e266; color: inherit; background: none; font: inherit; cursor: pointer; }

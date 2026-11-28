@@ -1,6 +1,6 @@
 # Foids: navigation, muscles, body and water
 
-Foids is the fish system in `salmon-farm`. Schooling chooses swimming effort and route curvature. Those requests activate muscles and fins. A free articulated body then responds to internal torque, inertia, fluid forces and contact. The rendered centerline and fin poses are the outputs of that calculation.
+Foids is the fish system in `salmon-farm`. This document describes the detailed model available with `?physics=detailed` on the dev server and with `?physics=gpu-detailed` on a WebGPU-capable browser. Schooling chooses swimming effort and route curvature. Those requests activate muscles and fins. A free articulated body then responds to internal torque, inertia, fluid forces and contact. The [development guide](development.md) also describes the lighter interactive swimming paths and independent rendering settings.
 
 This is a documented, reduced planar mechanical model for an interactive scene. Its coefficients are engineering choices, not measurements fitted to a particular species. It is not a new biological discovery, a validated digital twin, a complete fluid solver, or a claim of unprecedented scientific accuracy.
 
@@ -76,7 +76,7 @@ At each joint, one traveling neural activation changes antagonistic muscle rest 
 
 Steering activation travels down a serial motor field with a 12 ms time constant per cell. Its exponential update is evaluated analytically, avoiding propagation speed that changes with the numerical timestep. The source and fast recruitment attack allow anterior torque to respond quickly; posterior muscles receive the changing turning signal later. The skull has no independent target angle or gesture animation.
 
-The caudal membrane has stronger passive support than the narrow peduncle, and its distal rest orientation follows the peduncle's stroke. This transmits a short tail stroke through a supported foil rather than leaving the tip to flap freely. The same body can execute economical tail kicks and a more distributed power stroke without switching animation clips or adding a second body wave.
+The caudal membrane has stronger passive support than the narrow peduncle. A single stroke phase advances along the spine through the last link, with continuous amplitude through the tail base. Both lobes of the rendered tail sample that spine from root to tip. The stroke balance controls adjust the regional response to that wave.
 
 ```
 phi_k = theta_k - theta_(k-1)
@@ -125,9 +125,9 @@ Nets exert unilateral, compliant normal forces at both ends of each thick link. 
 
 ## Schooling and scene
 
-Six compact pens contain 320 fish: `[144, 48, 56, 32, 16, 24]`. Openings are 4.9 × 6.5 scene units. Model scales remain 0.44–0.80, with preferred speeds of 0.26–0.76 scene units/s. A nominal 0.16 swimming floor influences effort, not velocity; a physical obstruction can slow a fish further.
+The scene opens with 1,024 fish across 18 pens. The main square pen has 576 fish, and the surrounding layout includes five double pens and one triple pen. Model scales range from 0.44 to 0.80, with preferred speeds from 0.26 to 0.76 scene units/s. In the detailed model, the nominal 0.16 swimming floor influences effort and a physical obstruction can slow a fish further.
 
-Each fish attends to one compatible frontal leader and at most one salient neighbor on either side. Snapshot sensing, predicted closest approach, elongated body space, depth separation, headway, persistent local turning memory, leader trajectories, wall look-ahead, and individual burst/coast cycles guide its decisions. Course prediction uses measured velocity. Independent excursions and persistent turning tendencies preserve variation across the mill's radius. These are behavioral approximations, not a fitted neural model.
+Each fish attends to one compatible frontal leader and at most one salient neighbor on either side. Snapshot sensing, predicted closest approach, elongated body space, depth separation, headway, persistent local turning memory, leader trajectories, wall look-ahead, and individual burst/coast cycles guide its decisions. Course prediction uses measured velocity. Independent excursions span a wider range of rounded-rectangle routes, and the net forces push back at the physical pen boundaries.
 
 Two module workers integrate the main pen and the other five pens. All sensory clocks consume the same seeded random sequence, and a partition-equivalence test verifies that the split produces identical trajectories. The rendering thread receives complete centerline and fin snapshots through recycled transferable buffers. Pause/visibility suspension bounds outstanding work, and disposal terminates both workers. Environments without worker construction use the same synchronous solver.
 
@@ -151,4 +151,6 @@ Nonvisual regression checks cover:
 
 No browser, screenshot or rendered-page verification is implied by these checks.
 
-The horizontal mechanics are coupled; depth remains a slow behavioral control rather than a vertical hydrodynamic solve. The fluid approximation omits shared wakes, long-range pressure interactions, wall-modified flow, turbulence, free-surface fluid/structure coupling, and fully resolved fish/fish physical contacts. Fish respond to each other through behavioral avoidance and depth separation. Added-mass strips, caudal lift coefficients, muscle parameters and fin feathering require experimental calibration before quantitative biological use. Water appearance is an independent optical approximation. These limitations should remain explicit when judging physical accuracy.
+The detailed solver couples the lateral spine to a body with vertical momentum, pitch, and roll. Navigation supplies a depth and course. The body responds through fin lift and moments, passive drag, and the vertical component of forward water reaction. Pitch feeds back into the horizontal thrust calculation. Turns drive banking through differential fin lift using the observed course rate. The body rotates about its center of mass, and the same pose drives the mesh. The model assumes neutral buoyancy and retains lateral bending at each spine link.
+
+The fluid approximation omits shared wakes, long-range pressure interactions, wall-modified flow, turbulence, and free-surface fluid/structure coupling. Fish cooperate through steering, braking, and depth separation. The contact forces apply at the nets, so fish bodies can interpenetrate in crowded areas. Added-mass strips, caudal lift coefficients, muscle parameters and fin feathering require experimental calibration before quantitative biological use. Water appearance is an independent optical approximation.

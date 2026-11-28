@@ -1,3 +1,6 @@
+import { spatialHeadOffset, stepSpatialFish, type SpatialDrive, type SpatialState } from './spatialSwim'
+import { STROKE_BALANCE, STROKE_PHASE_LAG, strokeHeadWeight, strokeTailWeight, type StrokeBalance } from './strokeBalance'
+
 /** Mesh and mechanics use the same snout, caudal fork and fixed-length links. */
 export const FISH_HEAD = 0.49
 export const FISH_TAIL = -0.72
@@ -46,9 +49,26 @@ for (let k = 0; k < N; k++) {
 DRAG_T[0] += 0.5 * 0.10 * Math.PI * Math.max(...WIDTH) * Math.max(...HEIGHT) / volume
 const MASS_CENTER_DISTANCE = CENTER.reduce((sum, coefficient) => sum + coefficient * SEG, 0)
 const CONTACT_REACH = Math.max(MASS_CENTER_DISTANCE, 1 - MASS_CENTER_DISTANCE) + Math.max(...WIDTH)
+export const DETAILED_BODY = {
+  addedT: ADDED_T, addedN: ADDED_N, dragT: DRAG_T, dragN: DRAG_N, inertia: INERTIA,
+  center: CENTER, width: WIDTH, height: HEIGHT, volume, contactReach: CONTACT_REACH,
+}
+export const DETAILED_STATE_FLOATS = 64
 export interface SwimCommand { turn: number; effort: number; frequency: number; phase: number; gain: number; brake: number; finActivity?: number; bodyActivity?: number; power?: number }
 export interface SwimBounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface FluidModel { addedMass: number; resistance: number; circulation?: number }
+type SpatialTarget = Pick<SpatialDrive, 'targetDepth' | 'maxDepth' | 'alignment' | 'distance' | 'surfaceBite'> & { priorCourseRate?: number }
+
+function strokeWaveGain(profile: Readonly<StrokeBalance>, head: number, tail: number) {
+  return profile.amplitude * (1 + (profile.headSway - 1) * head + (profile.bodyFlex - 1) * (1 - head - tail) + (profile.tailDrive - 1) * tail)
+}
+
+/** Wave amplitude, steering bend, and passive damping for a link. */
+export function articulatedStrokeGains(link: number, profile: Readonly<StrokeBalance>): readonly [number, number, number] {
+  const joint = link / (N - 1), head = strokeHeadWeight(joint), tail = strokeTailWeight(joint)
+  const damping = 2 ** (clamp(8 * (1 - profile.headSway), -1.6, 3) * head)
+  return [strokeWaveGain(profile, head, tail), 1 + (profile.headSway - 1) * head, damping]
+}
 
 /**
  * Free articulated swimmer: COM translation + twelve absolute rigid-link angles.
@@ -68,11 +88,13 @@ export class FoidSpines {
   readonly centerZ: Float64Array
   readonly headX: Float64Array
   readonly headZ: Float64Array
+  readonly headDepth: Float64Array
   readonly velocityX: Float64Array
   readonly velocityZ: Float64Array
   readonly heading: Float64Array
   readonly turnRate: Float64Array
   readonly courseRate: Float64Array
+  readonly filteredCourseRate: Float64Array
   /** Actual sweep left/right, then feather left/right; also the GPU's fin pose. */
   readonly fins: Float32Array
   readonly musclePower: Float64Array
@@ -114,16 +136,32 @@ export class FoidSpines {
   private readonly tz = new Float64Array(N)
   private readonly motor = new Float64Array(N)
   private readonly stiffness = new Float64Array(N)
+  private strokeBalance = STROKE_BALANCE
+  private realtimeLoad = 1
+  private readonly jointWaveGain = new Float64Array(N)
+  private readonly jointBendGain = new Float64Array(N)
+  private readonly jointDampingGain = new Float64Array(N)
+  private readonly realtimeWaveGain = new Float64Array(N)
+  private readonly realtimeBendGain = new Float64Array(N)
+  private spatialForces = false
+  private thrustX = 1
+  private thrustZ = 0
+  private thrustProjection = 0
+  private forwardThrust = 0
+  private thrustImpulse = 0
   private bx = 0; private bz = 0; private px = 0; private pz = 0; private active = 0
 
   constructor(readonly count: number, readonly fluid: FluidModel = { addedMass: 1, resistance: 1 }) {
+    this.setStrokeBalance(STROKE_BALANCE)
     this.yaw = new Float64Array(count * N); this.angularVelocity = new Float64Array(count * N)
     this.offsetX = new Float32Array(count * SPINE_POINTS); this.offsetZ = new Float32Array(count * SPINE_POINTS)
     this.centroidX = new Float32Array(count); this.centroidZ = new Float32Array(count)
     this.centerX = new Float64Array(count); this.centerZ = new Float64Array(count)
     this.headX = new Float64Array(count); this.headZ = new Float64Array(count)
+    this.headDepth = new Float64Array(count)
     this.velocityX = new Float64Array(count); this.velocityZ = new Float64Array(count)
     this.heading = new Float64Array(count); this.turnRate = new Float64Array(count); this.courseRate = new Float64Array(count)
+    this.filteredCourseRate = new Float64Array(count)
     this.fins = new Float32Array(count * 4)
     this.musclePower = new Float64Array(count); this.jointPower = new Float64Array(count * N); this.elasticEnergy = new Float64Array(count); this.fluidPower = new Float64Array(count)
     this.contactForce = new Float64Array(count); this.solverResidual = new Float64Array(count); this.integrationSubsteps = new Uint16Array(count); this.velocities = new Float64Array(count * D); this.acceleration = new Float64Array(count * D)
@@ -133,6 +171,22 @@ export class FoidSpines {
     for (let h = 0; h < HISTORY; h++) this.times[h] = (h - HISTORY + 1) / 60
   }
 
+  getStrokeBalance(): Readonly<StrokeBalance> { return this.strokeBalance }
+
+  setStrokeBalance(profile: Readonly<StrokeBalance>) {
+    this.strokeBalance = profile
+    this.realtimeLoad = Math.sqrt(profile.resistance)
+    for (let k = 0; k < N; k++) {
+      const [wave, bend, damping] = articulatedStrokeGains(k, profile)
+      this.jointWaveGain[k] = wave
+      this.jointBendGain[k] = bend
+      this.jointDampingGain[k] = damping
+      const link = (k + 0.5) * SEG, head = strokeHeadWeight(link)
+      this.realtimeWaveGain[k] = strokeWaveGain(profile, head, strokeTailWeight(link))
+      this.realtimeBendGain[k] = 1 + (profile.headSway - 1) * head
+    }
+  }
+
   initialize(i: number, heading: number, scale: number, x: number, z: number, speed = 0) {
     const length = scale * FISH_LENGTH
     this.yaw.fill(heading, i * N, (i + 1) * N); this.angularVelocity.fill(0, i * N, (i + 1) * N)
@@ -140,7 +194,7 @@ export class FoidSpines {
     this.velocities[i * D] = Math.cos(heading) * speed / length
     this.velocities[i * D + 1] = Math.sin(heading) * speed / length
     this.velocityX[i] = Math.cos(heading) * speed; this.velocityZ[i] = Math.sin(heading) * speed
-    this.heading[i] = heading; this.turnRate[i] = 0; this.courseRate[i] = 0
+    this.heading[i] = heading; this.turnRate[i] = 0; this.courseRate[i] = 0; this.filteredCourseRate[i] = 0
     this.steering[i] = 0; this.steeringActivation.fill(0, i * N, (i + 1) * N); this.recruitment[i] = 0; this.integral[i] = 0; this.meanTurn[i] = 0; this.finPhase[i] = 0; this.fins.fill(0, i * 4, i * 4 + 4)
     let distance = 0
     for (let k = 0; k < N; k++) distance += CENTER[k] * SEG * length
@@ -148,6 +202,25 @@ export class FoidSpines {
     this.updatePose(i, scale)
     this.xHistory.fill(this.centerX[i], i * HISTORY, (i + 1) * HISTORY)
     this.zHistory.fill(this.centerZ[i], i * HISTORY, (i + 1) * HISTORY)
+  }
+
+  /** Export the independent coordinates and predictor state for the GPU solver. */
+  writeDetailedState(i: number, output: Float32Array, at = i * DETAILED_STATE_FLOATS) {
+    output.set(this.yaw.subarray(i * N, (i + 1) * N), at)
+    output.set(this.velocities.subarray(i * D, (i + 1) * D), at + 12)
+    output.set(this.acceleration.subarray(i * D, (i + 1) * D), at + 26)
+    output.set(this.steeringActivation.subarray(i * N, (i + 1) * N), at + 40)
+    output[at + 52] = this.centerX[i]; output[at + 53] = this.centerZ[i]
+    output.set(this.fins.subarray(i * 4, (i + 1) * 4), at + 54)
+    output[at + 58] = this.steering[i]; output[at + 59] = this.integral[i]
+    output[at + 60] = this.meanTurn[i]; output[at + 61] = this.finPhase[i]
+    output[at + 62] = this.recruitment[i]; output[at + 63] = this.courseRate[i]
+  }
+
+  packDetailedGpuState() {
+    const state = new Float32Array(this.count * DETAILED_STATE_FLOATS)
+    for (let i = 0; i < this.count; i++) this.writeDetailedState(i, state)
+    return state
   }
   beginStep(time: number) { this.time = time; this.cursor = (this.cursor + 1) % HISTORY; this.times[this.cursor] = time }
   record(i: number, x: number, z: number) { this.xHistory[i * HISTORY + this.cursor] = x; this.zHistory[i * HISTORY + this.cursor] = z }
@@ -182,12 +255,22 @@ export class FoidSpines {
       }
     }
   }
-  private resistance(tx: number, tz: number, tangent: number, normal: number, vx: number, vz: number, dt: number) {
-    const { jx, jz, matrix, rhs } = this
+  private addWaterForce(fx: number, fz: number, dt: number, propulsive: boolean) {
+    if (propulsive && this.spatialForces) {
+      const forward = Math.max(0, fx * this.thrustX + fz * this.thrustZ)
+      this.forwardThrust += forward
+      fx += this.thrustProjection * forward * this.thrustX
+      fz += this.thrustProjection * forward * this.thrustZ
+    }
+    for (let a = 0; a < D; a++) this.rhs[a] += dt * (this.jx[a] * fx + this.jz[a] * fz)
+  }
+
+  private resistance(tx: number, tz: number, tangent: number, normal: number, vx: number, vz: number, dt: number, propulsive = false) {
+    const { jx, jz, matrix } = this
     const vt = vx * tx + vz * tz, vn = -vx * tz + vz * tx
     const ft = -tangent * (Math.abs(vt) + 0.012) * vt, fn = -normal * (Math.abs(vn) + 0.012) * vn
     const fx = ft * tx - fn * tz, fz = ft * tz + fn * tx
-    for (let a = 0; a < D; a++) rhs[a] += dt * (jx[a] * fx + jz[a] * fz)
+    this.addWaterForce(fx, fz, dt, propulsive)
     this.fluidPower[this.active] += ft * vt + fn * vn
     if (!this.buildingJacobian) return
     const ct = tangent * (2 * Math.abs(vt) + 0.012), cn = normal * (2 * Math.abs(vn) + 0.012)
@@ -250,6 +333,137 @@ export class FoidSpines {
     this.solverResidual[i] = this.acceptedResidual
     this.updatePose(i, scale)
   }
+
+  /** Couple the articulated steering plane to the integrated vertical and angular state. */
+  advanceSpatial(i: number, scale: number, command: SwimCommand, state: SpatialState, target: SpatialTarget,
+    dt: number, bounds: SwimBounds, realtimePace?: number) {
+    const bodyLength = scale * FISH_LENGTH
+    const horizontalProjection = Math.cos(state.pitch)
+    let forwardDrive: number
+    if (realtimePace === undefined) {
+      // Rotate forward water reaction toward the swimming slope before the
+      // implicit horizontal solve. Only accepted substeps contribute impulse.
+      this.spatialForces = true
+      this.thrustProjection = horizontalProjection - 1
+      this.thrustImpulse = 0
+      try {
+        this.advance(i, scale, command, dt, bounds)
+      } finally {
+        this.spatialForces = false
+      }
+      forwardDrive = this.thrustImpulse * bodyLength / dt
+    } else {
+      // The low-cost stroke has no fluid reaction samples. Estimate its
+      // forward effort before passing through the same spatial body dynamics.
+      this.advanceRealtime(i, scale, command, realtimePace * horizontalProjection, dt, bounds)
+      forwardDrive = command.gain * command.effort * (0.24 + realtimePace * 0.7) / this.realtimeLoad * this.fluid.resistance
+    }
+    const heading = this.heading[i]
+    // The bank follows the sustained change in course. A tail stroke also
+    // deflects the velocity briefly, far faster than the body could bank.
+    const priorRate = target.priorCourseRate ?? this.filteredCourseRate[i]
+    this.filteredCourseRate[i] = priorRate + (this.courseRate[i] - priorRate) * (1 - Math.exp(-dt / 0.24))
+    const next = stepSpatialFish(state, {
+      targetDepth: target.targetDepth,
+      maxDepth: target.maxDepth,
+      distance: target.distance,
+      alignment: target.alignment,
+      surfaceBite: target.surfaceBite,
+      forwardSpeed: this.velocityX[i] * Math.cos(heading) + this.velocityZ[i] * Math.sin(heading),
+      forwardDrive,
+      yawRate: this.filteredCourseRate[i],
+      effort: command.effort,
+      gain: command.gain,
+      bodyLength,
+      finFeather: (this.fins[i * 4 + 2] + this.fins[i * 4 + 3]) * 0.5,
+      waterResistance: this.fluid.resistance,
+    }, dt)
+    this.projectSpatialPose(i, next)
+    return next
+  }
+
+  private projectSpatialPose(i: number, state: SpatialState) {
+    const heading = this.heading[i]
+    const nose = spatialHeadOffset(this.headX[i] - this.centerX[i], this.headZ[i] - this.centerZ[i], heading, state.pitch, state.roll)
+    this.headX[i] = this.centerX[i] + nose.x
+    this.headZ[i] = this.centerZ[i] + nose.z
+    this.headDepth[i] = state.depth - nose.y
+    this.centroidX[i] = -nose.x
+    this.centroidZ[i] = -nose.z
+    // The mesh consumes the original local packed spine and applies the same
+    // rigid rotation. Keep the world offsets projected for wall/spine checks.
+    const axisX = spatialHeadOffset(1, 0, heading, state.pitch, state.roll)
+    const axisZ = spatialHeadOffset(0, 1, heading, state.pitch, state.roll)
+    const base = i * SPINE_POINTS
+    for (let k = 1; k < SPINE_POINTS; k++) {
+      const point = base + k
+      const x = this.offsetX[point], z = this.offsetZ[point]
+      this.offsetX[point] = x * axisX.x + z * axisZ.x
+      this.offsetZ[point] = x * axisX.z + z * axisZ.z
+    }
+  }
+
+  /** Drive a fixed-length spine with a traveling wave for the real-time school. */
+  advanceRealtime(i: number, scale: number, command: SwimCommand, pace: number, dt: number, bounds: SwimBounds) {
+    const oldX = this.centerX[i], oldZ = this.centerZ[i]
+    const oldVX = this.velocityX[i], oldVZ = this.velocityZ[i]
+    const oldHeading = this.heading[i]
+    const length = scale * FISH_LENGTH
+    const oldSpeed = Math.hypot(oldVX, oldVZ)
+    // In the lightweight model, quadratic load reduces equilibrium pace and
+    // raises the stroke amplitude used to represent effort at that pace.
+    const cruise = pace * clamp(0.88 + command.effort * 0.22, 0.78, 1.14) / this.realtimeLoad
+    const speed = oldSpeed + (cruise - oldSpeed) * dt * (cruise < oldSpeed ? 4.5 : 2.7)
+    const turn = this.turnRate[i] + (command.turn - this.turnRate[i]) * dt * 7
+    const heading = oldHeading + turn * dt
+    const course = oldHeading + turn * dt * 0.5
+    this.heading[i] = heading
+    this.turnRate[i] = turn
+    this.centerX[i] += Math.cos(course) * speed * dt
+    this.centerZ[i] += Math.sin(course) * speed * dt
+
+    const bend = clamp(turn * length / Math.max(0.16, speed), -1.25, 1.25)
+    const wave = clamp(command.effort * 0.72, 0.14, 0.70) * this.realtimeLoad
+    const base = i * N
+    for (let k = 0; k < N; k++) {
+      const along = (k + 0.5) * SEG
+      const angle = heading + bend * (0.32 - along) * this.realtimeBendGain[k]
+        + wave * along * along * Math.sin(command.phase - STROKE_PHASE_LAG * along) * this.realtimeWaveGain[k]
+      this.yaw[base + k] += (angle - this.yaw[base + k]) * Math.min(1, dt * 22)
+    }
+    const fin = i * 4
+    const sweep = Math.sin(command.phase) * 0.025 * command.effort
+    const banking = clamp(turn * 0.055, -0.13, 0.13)
+    this.fins[fin] = -sweep + banking; this.fins[fin + 1] = sweep + banking
+    this.fins[fin + 2] = this.fins[fin + 3] = 0.045 + command.brake * 0.09
+
+    this.updatePose(i, scale)
+    const clearance = 0.025 + scale * 0.08
+    if (Math.min(this.centerX[i] - bounds.minX, bounds.maxX - this.centerX[i],
+      this.centerZ[i] - bounds.minZ, bounds.maxZ - this.centerZ[i]) < length) {
+      let minX = 0, maxX = 0, minZ = 0, maxZ = 0
+      const point = i * SPINE_POINTS
+      for (let k = 1; k < SPINE_POINTS; k++) {
+        const x = this.offsetX[point + k], z = this.offsetZ[point + k]
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z)
+      }
+      const dx = clamp(this.headX[i], bounds.minX + clearance - minX, bounds.maxX - clearance - maxX) - this.headX[i]
+      const dz = clamp(this.headZ[i], bounds.minZ + clearance - minZ, bounds.maxZ - clearance - maxZ) - this.headZ[i]
+      this.centerX[i] += dx; this.headX[i] += dx
+      this.centerZ[i] += dz; this.headZ[i] += dz
+      if (Math.abs(dx) + Math.abs(dz) > 1e-7) {
+        const inward = angleDelta(Math.atan2(dz, dx), heading)
+        this.turnRate[i] += clamp(inward * dt * 12, -0.5, 0.5)
+      }
+    }
+
+    const vx = (this.centerX[i] - oldX) / dt, vz = (this.centerZ[i] - oldZ) / dt
+    this.velocityX[i] = vx; this.velocityZ[i] = vz
+    this.courseRate[i] = Math.min(oldSpeed, Math.hypot(vx, vz)) > 0.025
+      ? clamp(Math.atan2(oldVX * vz - oldVZ * vx, oldVX * vx + oldVZ * vz) / dt, -3, 3) : 0
+  }
+
   private adaptiveStep(i: number, scale: number, command: SwimCommand, phase: number,
     dt: number, bounds: SwimBounds | undefined, level: number) {
     // Numerical error control: reject an unresolved nonlinear solve and integrate
@@ -271,6 +485,7 @@ export class FoidSpines {
     if (Number.isFinite(residual) && residual <= 0.001 && Number.isFinite(this.heading[i] + this.centerX[i] + this.centerZ[i])) {
       this.acceptedResidual = Math.max(this.acceptedResidual, residual)
       this.integrationSubsteps[i]++
+      if (this.spatialForces) this.thrustImpulse += this.forwardThrust * dt
       return
     }
     this.centerX[i] = saved[at]; this.centerZ[i] = saved[at + 1]
@@ -292,6 +507,10 @@ export class FoidSpines {
     const { matrix, rhs, velocity, jx, jz, tx, tz } = this
     const base = i * N, offset = i * D, length = scale * FISH_LENGTH
     this.active = i
+    if (this.spatialForces) {
+      this.thrustX = Math.cos(this.heading[i])
+      this.thrustZ = Math.sin(this.heading[i])
+    }
     for (let a = 0; a < D; a++) {
       this.old[a] = this.velocities[offset + a]
       this.guess[a] = this.old[a] + this.acceleration[offset + a] * dt
@@ -299,6 +518,7 @@ export class FoidSpines {
     for (let a = 0; a < 4; a++) this.finPrevious[a] = this.fins[i * 4 + a]
     let lastResidual = Infinity
     for (let iteration = 0; iteration < 7; iteration++) {
+      this.forwardThrust = 0
       this.buildingJacobian = iteration === 0 || (iteration === 3 && lastResidual > 0.001)
       if (this.buildingJacobian) { matrix.fill(0); this.lift.fill(0) }
       rhs.fill(0); this.motor.fill(0)
@@ -380,12 +600,15 @@ export class FoidSpines {
       let previousWave = 0, previousBias = 0
       for (let k = 1; k < N; k++) {
         const s = k / (N - 1)
-        const peduncle = Math.min(1, s / 0.82)
+        // The same oscillator progresses from snout to tip. This envelope
+        // grows gently through the caudal fin instead of flattening at its root.
+        const envelope = s / (0.82 + 0.18 * s * s * s)
         const exponent = 3.6 - this.recruitment[i] * 2.4
-        const wave = 0.62 * peduncle ** exponent * Math.sin(phase - dt * cadence * Math.PI - TAU * peduncle * 0.85)
-          * effort * (command.bodyActivity ?? 1)
+        const wave = 0.62 * envelope ** exponent * Math.sin(phase - dt * cadence * Math.PI - STROKE_PHASE_LAG * s)
+          * effort * (command.bodyActivity ?? 1) * this.jointWaveGain[k]
         const bendExponent = 3.0 - this.recruitment[i] * 1.5
-        const bias = -this.steeringActivation[base + k] * 1.05 * peduncle ** bendExponent * (command.bodyActivity ?? 1)
+        const steeringReach = Math.min(1, s / 0.82)
+        const bias = -this.steeringActivation[base + k] * 1.05 * steeringReach ** bendExponent * (command.bodyActivity ?? 1) * this.jointBendGain[k]
         const target = k === 1 ? 0 : wave - previousWave + bias - previousBias
         previousWave = wave; previousBias = bias
         const a = k + 1, b = k + 2
@@ -396,7 +619,8 @@ export class FoidSpines {
         const muscleCadence = Math.sqrt(coactivation)
         const stiffness = k === 1 ? 2.8 * N / 8
           : 2.78352 * N / 8 * (1 - s * 0.75 + finSupport * 0.45) * coactivation / (2.3 ** 2)
-        const damping = k === 1 ? 0.09 : 0.014 * N / 8 * (1 - s * 0.7 + finSupport * 0.25) * muscleCadence / 2.3
+        const damping = (k === 1 ? 0.09 : 0.014 * N / 8 * (1 - s * 0.7 + finSupport * 0.25) * muscleCadence / 2.3)
+          * this.jointDampingGain[k]
         const excess = Math.max(0, Math.abs(angle) - (k === 1 ? 0.025 : 0.50 * 8 / N)), limit = excess > 0 ? 6 : 0
         const torque = stiffness * (target - angle) - damping * relativeRate - Math.sign(angle) * excess * limit
         rhs[a] -= dt * torque; rhs[b] += dt * torque
@@ -408,7 +632,8 @@ export class FoidSpines {
         this.point(k, p === 0 ? 0.2113248654 : 0.7886751346)
         let vx = 0, vz = 0
         for (let a = 0; a < D; a++) { vx += jx[a] * velocity[a]; vz += jz[a] * velocity[a] }
-        this.resistance(tx[k], tz[k], DRAG_T[k] * 0.5 * this.fluid.resistance, DRAG_N[k] * 0.5 * this.fluid.resistance, vx, vz, dt)
+        this.resistance(tx[k], tz[k], DRAG_T[k] * 0.5 * this.fluid.resistance * this.strokeBalance.resistance,
+          DRAG_N[k] * 0.5 * this.fluid.resistance, vx, vz, dt, true)
         if (k >= Math.floor(N * 0.75)) {
           // Finite-span quasi-steady Kutta lift on the sharp caudal membrane.
           // F = gamma * (vz, -vx), hence F dot v = 0, for every velocity.
@@ -417,9 +642,9 @@ export class FoidSpines {
           const coefficient = Math.PI * (2 * HEIGHT[k] * SEG * 0.5) / volume * aspect / (aspect + 2)
           const gamma = coefficient * vt * vn / Math.sqrt(vx * vx + vz * vz + 0.0001)
             * (this.fluid.circulation ?? (this.fluid.resistance > 0 ? 1 : 0))
-          for (let a = 0; a < D; a++) {
-            rhs[a] += dt * gamma * (jx[a] * vz - jz[a] * vx)
-            if (this.buildingJacobian) for (let b = 0; b < D; b++) this.lift[a * D + b] += dt * 0.5 * gamma * (jx[a] * jz[b] - jz[a] * jx[b])
+          this.addWaterForce(gamma * vz, -gamma * vx, dt, true)
+          if (this.buildingJacobian) for (let a = 0; a < D; a++) for (let b = 0; b < D; b++) {
+            this.lift[a * D + b] += dt * 0.5 * gamma * (jx[a] * jz[b] - jz[a] * jx[b])
           }
         }
       }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { CRUISE_SPEED, FISH_SIZE, FishSchool, FISH_COUNT, MIN_SWIM_SPEED, measureSchool, PENS, TANK_LAYOUT } from '../../src/tanks/simulation'
 import { FISH_LENGTH, SPINE_LINKS, SPINE_POINTS } from '../../src/tanks/locomotion'
+import { FISH_DEPTH } from '../../src/tanks/depth'
+import type { SwimPersonality } from '../../src/tanks/swimPersonality'
 
 function isolatedFish() {
-  const school = new FishSchool(427)
-  for (let i = 0; i < PENS[0].population; i++) {
+  const school = new FishSchool(427, 1, { mainPopulation: 2 })
+  for (let i = 0; i < school.mainPopulation; i++) {
     school.x[i] = -1.3; school.z[i] = -2.0; school.depth[i] = 0.5
     school.spines.initialize(i, school.heading[i], school.length[i], school.x[i], school.z[i], school.speed[i])
   }
@@ -22,9 +24,15 @@ function putNeighbor(school: FishSchool, x: number, z: number, depth = 0.5) {
 }
 
 describe('Foids schooling with physical swimmers', () => {
-  it('preserves the doubled population, compact pens, size cohorts and individual cruising speeds', () => {
-    expect(FISH_COUNT).toBe(320)
-    expect(PENS.map(p => p.population)).toEqual([144, 48, 56, 32, 16, 24])
+  it('preserves the pen populations, compact pens, size cohorts and individual cruising speeds', () => {
+    expect(FISH_COUNT).toBe(1024)
+    expect(PENS[0]).toMatchObject({ x: 0, z: 0, columns: 1, rows: 1, population: 576 })
+    expect(PENS.filter(p => p.columns * p.rows === 2)).toHaveLength(5)
+    expect(PENS.filter(p => p.columns * p.rows === 3)).toEqual([
+      expect.objectContaining({ columns: 3, rows: 1, population: 80 }),
+    ])
+    expect(PENS.reduce((tiles, pen) => tiles + pen.columns * pen.rows, 0)).toBe(25)
+    expect(TANK_LAYOUT.pitchX).toBe(TANK_LAYOUT.pitchZ)
     expect(TANK_LAYOUT.halfWidth * TANK_LAYOUT.halfLength / (2.65 * 3.55)).toBeLessThan(0.9)
     const school = new FishSchool(), metrics = measureSchool(school)
     expect(Math.min(...school.length)).toBeGreaterThanOrEqual(FISH_SIZE.min)
@@ -36,15 +44,36 @@ describe('Foids schooling with physical swimmers', () => {
     expect(metrics.radiusP90 - metrics.radiusP10).toBeGreaterThan(0.58)
   })
 
+  it('samples seeded body sizes and base swimming speeds within the selected ranges', () => {
+    const fishTraits = { minSize: 0.62, maxSize: 1.1, minSpeed: 0.55, maxSpeed: 1.04 }
+    const school = new FishSchool(52, undefined, { mainPopulation: 120, fishTraits })
+    expect(Math.min(...school.length)).toBeGreaterThanOrEqual(fishTraits.minSize)
+    expect(Math.max(...school.length)).toBeLessThanOrEqual(fishTraits.maxSize)
+    expect(Math.min(...school.cruiseSpeed)).toBeGreaterThanOrEqual(fishTraits.minSpeed)
+    expect(Math.max(...school.cruiseSpeed)).toBeLessThanOrEqual(fishTraits.maxSpeed)
+    expect(new Set(school.length).size).toBeGreaterThan(1)
+    expect(new Set(school.cruiseSpeed).size).toBeGreaterThan(1)
+
+    const fixed = new FishSchool(52, undefined, { mainPopulation: 120,
+      fishTraits: { minSize: 0.75, maxSize: 0.75, minSpeed: 0.5, maxSpeed: 0.5 } })
+    expect(new Set(fixed.length)).toEqual(new Set([0.75]))
+    expect(new Set(fixed.cruiseSpeed)).toEqual(new Set([0.5]))
+    expect(fixed.individuality).toEqual(school.individuality)
+  })
+
   it('sustains a moving mill for a minute without net crossings, backwards wriggling or broken bodies', async () => {
-    const school = new FishSchool()
+    // Keep the detailed solver's original workload. The interactive school has
+    // separate coverage at 1,000 fish.
+    const school = new FishSchool(undefined, undefined, { mainPopulation: 144 })
+    // Verify the sustained mill independently of deliberate trips away from it.
+    school.setSwimPersonality({ ...school.getSwimPersonality(), restlessness: 0, crossings: 0 })
     let reverse = 0, samples = 0, angularTravel = 0, slip = 0, maxResidual = 0
     let straightSlip = 0, straightSamples = 0, tailCruise = 0
     const lastAngles = Array.from(school.x, (x, i) => Math.atan2(school.z[i] - PENS[school.penIndex[i]].z, x - PENS[school.penIndex[i]].x))
     for (let step = 0; step < 3600; step++) {
       school.step(1 / 60)
       if (step % 60 === 0) await new Promise(resolve => setTimeout(resolve, 0))
-      for (let i = 0; i < PENS[0].population; i++) {
+      for (let i = 0; i < school.mainPopulation; i++) {
         const angle = Math.atan2(school.z[i], school.x[i])
         angularTravel += Math.atan2(Math.sin(angle - lastAngles[i]), Math.cos(angle - lastAngles[i]))
         lastAngles[i] = angle
@@ -83,7 +112,7 @@ describe('Foids schooling with physical swimmers', () => {
     expect(metrics.speedP90 - metrics.speedP10).toBeGreaterThan(0.16)
     expect(metrics.radiusP90 - metrics.radiusP10).toBeGreaterThan(0.35)
     expect(metrics.meanRadius).toBeLessThan(0.95)
-    expect(angularTravel / PENS[0].population / (2 * Math.PI)).toBeGreaterThan(0.85)
+    expect(angularTravel / school.mainPopulation / (2 * Math.PI)).toBeGreaterThan(0.85)
     expect(reverse / samples).toBeLessThan(0.0001)
     // A bent power stroke pushes laterally. Guard straight-torso drift directly,
     // while allowing those supported transient angles in the complete population.
@@ -128,7 +157,7 @@ describe('Foids schooling with physical swimmers', () => {
     expect(mean(coasting.speed)).toBeLessThan(mean(swimming.speed) * 0.65)
     // Passive fish can rotate when their bodies contact a net; disabling motors
     // must remove propulsion, without suppressing that external torque.
-  }, 20000)
+  }, 45000)
 
   it('bounds disturbance storage and expires old events', () => {
     const school = new FishSchool()
@@ -150,4 +179,98 @@ describe('Foids schooling with physical swimmers', () => {
     expect(a.attention).toEqual(b.attention)
     expect(new FishSchool(73).x).not.toEqual(new FishSchool(72).x)
   })
+})
+
+describe('Real-time schooling', () => {
+  it('seeds each fish at the same relative depth in the selected water column', () => {
+    const baseline = new FishSchool(81571)
+    for (const maxDepth of [FISH_DEPTH.min, FISH_DEPTH.max]) {
+      const school = new FishSchool(81571, undefined, { maxDepth })
+      for (let i = 0; i < school.count; i++) {
+        const lane = (baseline.depth[i] - FISH_DEPTH.surfaceClearance) / (FISH_DEPTH.default - FISH_DEPTH.surfaceClearance)
+        expect(school.depth[i]).toBeCloseTo(FISH_DEPTH.surfaceClearance + lane * (maxDepth - FISH_DEPTH.surfaceClearance), 5)
+        expect(school.depth[i]).toBeGreaterThanOrEqual(FISH_DEPTH.surfaceClearance)
+        expect(school.depth[i]).toBeLessThanOrEqual(maxDepth)
+      }
+    }
+  })
+
+  it('starts the opening school below its cruising depths and swims it into view', () => {
+    const school = new FishSchool(81571, 1, { mainPopulation: 120, realtime: true, emergeFromDepth: true })
+    const mean = () => school.depth.slice(0, school.mainPopulation).reduce((sum, depth) => sum + depth, 0) / school.mainPopulation
+    const initial = mean()
+    expect(Math.min(...school.depth)).toBeGreaterThan(0.8)
+    expect(Math.max(...school.depth)).toBeLessThan(FISH_DEPTH.default)
+    for (let i = 0; i < 360; i++) school.step(1 / 60)
+    expect(mean()).toBeLessThan(initial - 0.2)
+  })
+
+  it('regularly brings outer swimmers up to the net', () => {
+    const school = new FishSchool(undefined, undefined, { realtime: true })
+    const pen = PENS[0], visitors = new Set<number>()
+    for (let step = 1; step <= 1080; step++) {
+      school.step(1 / 60)
+      if (step <= 240 || step % 4 !== 0) continue
+      for (let fish = 0; fish < school.mainPopulation; fish++) {
+        for (let link = 0; link < SPINE_POINTS; link++) {
+          const at = fish * SPINE_POINTS + link
+          const x = school.x[fish] + school.spines.offsetX[at] - pen.x
+          const z = school.z[fish] + school.spines.offsetZ[at] - pen.z
+          if (Math.min(pen.halfWidth - Math.abs(x), pen.halfLength - Math.abs(z)) < 0.2) visitors.add(fish)
+        }
+      }
+    }
+    expect(visitors.size).toBeGreaterThan(school.mainPopulation * 0.15)
+  }, 10000)
+
+  it('uses crossings to explore the center and restlessness to climb and dive', () => {
+    const pen = PENS[0]
+    const sample = (changes: Partial<SwimPersonality>) => {
+      const school = new FishSchool(undefined, 1, { mainPopulation: 120, realtime: true })
+      school.setSwimPersonality({ bursts: 0, restlessness: 0, turns: 0, crossings: 0, ...changes })
+      const radius = (fish: number) => Math.hypot(school.x[fish] / pen.halfWidth, school.z[fish] / pen.halfLength)
+      const startsOutside = Array.from({ length: school.mainPopulation }, (_, fish) => radius(fish) > 0.39)
+      const visitors = new Set<number>()
+      let pitchTotal = 0
+      for (let step = 1; step <= 1080; step++) {
+        school.step(1 / 60)
+        if (step % 30 !== 0) continue
+        for (let fish = 0; fish < school.mainPopulation; fish++) {
+          if (startsOutside[fish] && radius(fish) < 0.24) visitors.add(fish)
+          pitchTotal += Math.abs(school.pitch[fish])
+        }
+      }
+      return { visitors: visitors.size, pitchTotal }
+    }
+    const baseline = sample({})
+    expect(sample({ crossings: 1 }).visitors).toBeGreaterThan(baseline.visitors + 10)
+    expect(sample({ restlessness: 1 }).pitchTotal).toBeGreaterThan(baseline.pitchTotal * 2)
+  })
+
+  it('circulates 1,000 fish in the main pen, stays inside the nets, and respects a shallower depth', () => {
+    const school = new FishSchool(undefined, undefined, { mainPopulation: 1000, realtime: true })
+    expect(school.penIndex.filter(index => index === 0)).toHaveLength(1000)
+    expect(school.penIndex.filter(index => index !== 0)).toHaveLength(176)
+    school.setMaxDepth(FISH_DEPTH.min)
+    for (let frame = 0; frame < 600; frame++) {
+      school.step(1 / 60)
+      if (frame % 30 !== 29) continue
+      for (let i = 0; i < school.count; i++) {
+        const pen = PENS[school.penIndex[i]]
+        for (let k = 0; k < SPINE_POINTS; k++) {
+          const x = school.x[i] + school.spines.offsetX[i * SPINE_POINTS + k]
+          const z = school.z[i] + school.spines.offsetZ[i * SPINE_POINTS + k]
+          if (!(Math.abs(x - pen.x) < pen.halfWidth && Math.abs(z - pen.z) < pen.halfLength)) {
+            throw new Error(`Fish ${i} left pen ${school.penIndex[i]}`)
+          }
+        }
+      }
+    }
+    const metrics = measureSchool(school)
+    expect(school.time).toBeCloseTo(10)
+    // Trips through the school contribute less tangential motion than milling.
+    expect(metrics.rotation).toBeGreaterThan(0.75)
+    expect(metrics.meanSpeed).toBeGreaterThan(0.15)
+    expect(Math.max(...school.depth)).toBeLessThan(FISH_DEPTH.min + 0.001)
+  }, 20000)
 })

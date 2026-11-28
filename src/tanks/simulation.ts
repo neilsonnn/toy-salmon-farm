@@ -1,113 +1,293 @@
 import { angleDelta, FISH_LENGTH, FoidSpines, SPINE_LINKS, SPINE_POINTS, type SwimCommand } from './locomotion'
+import { clampMaxDepth, FISH_DEPTH } from './depth'
+import { FISH_TRAITS, normalizeFishTraits, type FishTraits } from './fishTraits'
+import { BREAD_SURFACE_DEPTH, type BreadTarget } from './breadTargets'
+import {
+  sampleSwimPersonality, sampleSwimTrip, SWIM_PERSONALITY, swimTripDepth, swimTripTarget, type SwimPersonality,
+} from './swimPersonality'
 
-export interface Pen { x: number; z: number; halfWidth: number; halfLength: number; population: number }
-export const TANK_LAYOUT = { halfWidth: 2.45, halfLength: 3.25, pitchX: 5.6, pitchZ: 7.2, dockWidth: 0.6 } as const
-export const PENS: readonly Pen[] = [
-  { x: 0, z: 0, ...TANK_LAYOUT, population: 144 },
-  { x: -TANK_LAYOUT.pitchX, z: 0, ...TANK_LAYOUT, population: 48 },
-  { x: TANK_LAYOUT.pitchX, z: 0, ...TANK_LAYOUT, population: 56 },
-  { x: 0, z: -TANK_LAYOUT.pitchZ, ...TANK_LAYOUT, population: 32 },
-  { x: -TANK_LAYOUT.pitchX, z: -TANK_LAYOUT.pitchZ, ...TANK_LAYOUT, population: 16 },
-  { x: TANK_LAYOUT.pitchX, z: -TANK_LAYOUT.pitchZ, ...TANK_LAYOUT, population: 24 },
+export interface Pen { x: number; z: number; halfWidth: number; halfLength: number; columns: number; rows: number; population: number }
+export const MAIN_TANK_FISH_COUNT = 576
+const PEN_HALF_SIZE = 2.6, DOCK_WIDTH = 0.6
+const PEN_PITCH = PEN_HALF_SIZE * 2 + DOCK_WIDTH + 0.1
+export const TANK_LAYOUT = { halfWidth: PEN_HALF_SIZE, halfLength: PEN_HALF_SIZE, pitchX: PEN_PITCH, pitchZ: PEN_PITCH, dockWidth: DOCK_WIDTH } as const
+// Matching letters share one enclosure. The center pen remains first for both solvers.
+const ENCLOSURES = ['ABCDE', 'AFGHH', 'IF@JK', 'LMMMK', 'NOPQQ'] as const
+const TILE_POPULATIONS = [
+  [12, 12, 12, 12, 12],
+  [12, 16, 32, 24, 12],
+  [12, 48, MAIN_TANK_FISH_COUNT, 56, 12],
+  [12, 24, 32, 24, 12],
+  [12, 12, 12, 12, 12],
 ]
+
+function createPens(): Pen[] {
+  const groups = new Map<string, { column: number; row: number; lastColumn: number; lastRow: number; population: number }>()
+  for (const [row, strip] of ENCLOSURES.entries()) for (let column = 0; column < strip.length; column++) {
+    const id = strip[column], population = TILE_POPULATIONS[row][column]
+    const group = groups.get(id)
+    if (group) {
+      group.lastColumn = Math.max(group.lastColumn, column)
+      group.lastRow = row
+      group.population += population
+    } else groups.set(id, { column, row, lastColumn: column, lastRow: row, population })
+  }
+  const center = groups.get('@')!
+  groups.delete('@')
+  return [center, ...groups.values()].map(({ column, row, lastColumn, lastRow, population }) => {
+    const columns = lastColumn - column + 1, rows = lastRow - row + 1
+    return { x: ((column + lastColumn) / 2 - 2) * PEN_PITCH, z: ((row + lastRow) / 2 - 2) * PEN_PITCH,
+      halfWidth: PEN_HALF_SIZE + (columns - 1) * PEN_PITCH / 2,
+      halfLength: PEN_HALF_SIZE + (rows - 1) * PEN_PITCH / 2, columns, rows, population }
+  })
+}
+export const PENS: readonly Pen[] = createPens()
 export const FISH_COUNT = PENS.reduce((sum, pen) => sum + pen.population, 0)
 export const MAX_BODY_CURVATURE = 2.5
 /** Limit on the navigation request, not a clamp on physical angular velocity. */
 export const MAX_TURN_RATE = 2.4
 export const MIN_SWIM_SPEED = 0.16
-export const CRUISE_SPEED = { min: 0.26, max: 0.76 } as const
-export const FISH_SIZE = { min: 0.44, max: 0.8 } as const
+export const CRUISE_SPEED = { min: FISH_TRAITS.minSpeed, max: FISH_TRAITS.maxSpeed } as const
+export const FISH_SIZE = { min: FISH_TRAITS.minSize, max: FISH_TRAITS.maxSize } as const
+// Bounds for the preferred rounded-rectangle route. Actual net clearance still
+// comes from the wall look-ahead and the body's contact model.
+export const FISH_ROAM_ROUTE = {
+  min: 0.04, max: 1.12, spread: 1.45, excursion: 0.58, fastExcursion: 0.203,
+  outerStart: 0.62, outerFull: 0.92, outerReach: 0.14, articulatedOuterReach: 0.09,
+  correctionGain: 2.2, maxCorrection: 0.72,
+} as const
+export const FISH_WALL_LOOKAHEAD = {
+  noseClearance: 0.06, bodyClearance: 0.11, margin: 0.035,
+  probeAngle: 0.20, probeBody: 0.40, probeSpeed: 0.65,
+  horizonBody: 0.83, horizonSpeed: 0.88, articulatedNoseRoom: 0.065,
+} as const
 export interface Disturbance { x: number; z: number; age: number; strength: number; kind: 'ripple' | 'food' }
+export const FEED_RESPONSE = { radius: 0.9, depthWeight: 0.65, strength: 0.7, lifetime: 6, fade: 2.4 } as const
 
 export function seededRandom(seed: number) {
   let value = seed >>> 0
-  return () => {
-    value += 0x6d2b79f5
+  const next = () => {
+    // Keep the Mulberry stream modulo 2³², even after millions of draws.
+    value = (value + 0x6d2b79f5) >>> 0
     let result = Math.imul(value ^ (value >>> 15), 1 | value)
     result ^= result + Math.imul(result ^ (result >>> 7), 61 | result)
     return ((result ^ (result >>> 14)) >>> 0) / 4294967296
   }
+  return Object.assign(next, { cursor: () => value >>> 0 })
 }
 const TAU = Math.PI * 2
-const CELL = 0.9, COLS = 6, ROWS = 8, CELLS = COLS * ROWS
+const START_DEPTH_BLEND = 0.52
+const CELL = 0.9
+const COLS = Math.ceil(2 * Math.max(...PENS.map(pen => pen.halfWidth)) / CELL)
+const ROWS = Math.ceil(2 * Math.max(...PENS.map(pen => pen.halfLength)) / CELL)
+const CELLS = COLS * ROWS
+export const PEN_SEARCH_GRID = { cellSize: CELL, columns: COLS, rows: ROWS }
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+
+/** The CPU and GPU schools share the clock and water-event lifetime. */
+export class SchoolClock {
+  readonly disturbances: Disturbance[] = []
+  time = 0
+
+  constructor(readonly count: number) {}
+
+  disturb(x: number, z: number, kind: Disturbance['kind'] = 'ripple') {
+    if (!PENS.some(p => Math.abs(x - p.x) < p.halfWidth && Math.abs(z - p.z) < p.halfLength)) return false
+    if (this.disturbances.length >= 8) this.disturbances.shift()
+    this.disturbances.push({ x, z, age: 0, strength: kind === 'food' ? FEED_RESPONSE.strength : 0.9, kind })
+    return true
+  }
+
+  advanceClock(dt: number) {
+    this.time += dt
+    for (let d = this.disturbances.length - 1; d >= 0; d--) {
+      this.disturbances[d].age += dt
+      if (this.disturbances[d].age > (this.disturbances[d].kind === 'food' ? FEED_RESPONSE.lifetime : 5)) this.disturbances.splice(d, 1)
+    }
+  }
+}
 
 /**
  * Foids: selective, predictive fish following coupled to body and fin actuators.
- * Steering and speed are distinct controls. No global orbit center or radial lanes are assigned.
+ * Steering and speed are distinct controls. A pen-relative heading encourages broad routes.
  * A fish attends to its frontal leader and the nearest salient neighbor on each side;
  * body-space looming, headway and wall anticipation can override that social decision.
  */
-export class FishSchool {
-  readonly count = FISH_COUNT
-  readonly x = new Float32Array(this.count)
-  readonly z = new Float32Array(this.count)
-  readonly depth = new Float32Array(this.count)
+export class FishSchool extends SchoolClock {
+  private readonly breadTargets = new Map<number, BreadTarget>()
+
+  setBreadTargets(targets: readonly BreadTarget[]) {
+    this.breadTargets.clear()
+    for (const target of targets) this.breadTargets.set(target.fish, target)
+  }
+
+  readonly mainPopulation: number
+  readonly realtime: boolean
+  readonly x: Float32Array
+  readonly z: Float32Array
+  readonly depth: Float32Array
+  readonly pitch: Float32Array
+  readonly roll: Float32Array
   /** Mass-weighted orientation of the actual articulated body. */
-  readonly heading = new Float32Array(this.count)
-  readonly speed = new Float32Array(this.count)
-  readonly turn = new Float32Array(this.count)
+  readonly heading: Float32Array
+  readonly speed: Float32Array
+  readonly turn: Float32Array
   /** Navigation request, passed to muscles; it never directly changes pose. */
-  readonly curvature = new Float32Array(this.count)
-  readonly length = new Float32Array(this.count)
-  readonly phase = new Float32Array(this.count)
-  readonly frequency = new Float32Array(this.count)
-  readonly effort = new Float32Array(this.count)
-  readonly motorGain = new Float32Array(this.count).fill(1)
-  readonly individuality = new Float32Array(this.count)
-  readonly cruiseSpeed = new Float32Array(this.count)
-  readonly penIndex = new Uint8Array(this.count)
-  readonly attention = new Int32Array(this.count * 3).fill(-1)
-  readonly spines = new FoidSpines(this.count)
-  readonly disturbances: Disturbance[] = []
+  readonly curvature: Float32Array
+  readonly length: Float32Array
+  readonly phase: Float32Array
+  readonly frequency: Float32Array
+  readonly effort: Float32Array
+  readonly motorGain: Float32Array
+  readonly individuality: Float32Array
+  readonly cruiseSpeed: Float32Array
+  readonly penIndex: Uint8Array
+  readonly attention: Int32Array
+  readonly spines: FoidSpines
   private readonly command: SwimCommand = { turn: 0, effort: 0, frequency: 1, phase: 0, gain: 1, brake: 0 }
   private readonly bounds = PENS.map(p => ({ minX: p.x - p.halfWidth, maxX: p.x + p.halfWidth, minZ: p.z - p.halfLength, maxZ: p.z + p.halfLength }))
-  private readonly random: () => number
-  private readonly baseDepth = new Float32Array(this.count)
-  private readonly headCommand = new Float32Array(this.count)
-  private readonly bendMemory = new Float32Array(this.count)
-  private readonly flowCenterX = new Float32Array(this.count)
-  private readonly flowCenterZ = new Float32Array(this.count)
-  private readonly nextFlowX = new Float32Array(this.count)
-  private readonly nextFlowZ = new Float32Array(this.count)
-  private readonly speedRequest = new Float32Array(this.count)
-  private readonly decisionClock = new Float32Array(this.count)
-  private readonly burstClock = new Float32Array(this.count)
-  private readonly burstPeriod = new Float32Array(this.count)
-  private readonly burstFraction = new Float32Array(this.count)
-  private readonly roamPhase = new Float32Array(this.count)
-  private readonly roamRate = new Float32Array(this.count)
-  private readonly roamAmplitude = new Float32Array(this.count)
-  private readonly brake = new Float32Array(this.count)
-  private readonly alarm = new Float32Array(this.count)
-  private readonly feeding = new Float32Array(this.count)
-  private readonly verticalRequest = new Float32Array(this.count)
-  private readonly nextCurvature = new Float32Array(this.count)
+  private readonly random: ReturnType<typeof seededRandom>
+  private readonly headCommand: Float32Array
+  private readonly bendMemory: Float32Array
+  private readonly flowCenterX: Float32Array
+  private readonly flowCenterZ: Float32Array
+  private readonly nextFlowX: Float32Array
+  private readonly nextFlowZ: Float32Array
+  private readonly speedRequest: Float32Array
+  private readonly decisionClock: Float32Array
+  private readonly burstClock: Float32Array
+  private readonly burstPeriod: Float32Array
+  private readonly burstFraction: Float32Array
+  private readonly roamPhase: Float32Array
+  private readonly roamRate: Float32Array
+  private readonly roamAmplitude: Float32Array
+  private readonly roamExtent: Float32Array
+  private readonly tripToken: Int32Array
+  private readonly tripX: Float32Array
+  private readonly tripZ: Float32Array
+  private readonly tripGoalLane: Float32Array
+  private readonly settledLane: Float32Array
+  private readonly tripDeadline: Float32Array
+  private readonly tripDistance: Float32Array
+  private readonly tripAlignment: Float32Array
+  private readonly bodyDepth: Float64Array
+  private readonly downSpeed: Float64Array
+  private readonly pitchRate: Float64Array
+  private readonly rollRate: Float64Array
+  private readonly brake: Float32Array
+  private readonly alarm: Float32Array
+  private readonly feeding: Float32Array
+  private readonly verticalRequest: Float32Array
+  private readonly nextCurvature: Float32Array
   private readonly heads = new Int32Array(PENS.length * CELLS)
-  private readonly next = new Int32Array(this.count)
-  time = 0
-
-  constructor(readonly seed = 81571, private readonly activePenMask = (1 << PENS.length) - 1) {
+  private readonly next: Int32Array
+  private readonly senseX: Float64Array
+  private readonly senseZ: Float64Array
+  private readonly senseDepth: Float32Array
+  private maxDepth: number
+  private personality = SWIM_PERSONALITY
+  private sensingParity = 0
+  readonly fishTraits: Readonly<FishTraits>
+  readonly emergeFromDepth: boolean
+  constructor(readonly seed = 81571, private readonly activePenMask = (1 << PENS.length) - 1,
+    options: { mainPopulation?: number; realtime?: boolean; fishTraits?: Readonly<FishTraits>; maxDepth?: number; emergeFromDepth?: boolean } = {}) {
+    const mainPopulation = options.mainPopulation ?? MAIN_TANK_FISH_COUNT
+    super(FISH_COUNT - MAIN_TANK_FISH_COUNT + mainPopulation)
+    this.mainPopulation = mainPopulation
+    this.realtime = options.realtime ?? false
+    this.emergeFromDepth = options.emergeFromDepth ?? false
+    this.maxDepth = clampMaxDepth(options.maxDepth)
+    this.fishTraits = options.fishTraits ? normalizeFishTraits(options.fishTraits) : FISH_TRAITS
+    this.x = new Float32Array(this.count)
+    this.z = new Float32Array(this.count)
+    this.depth = new Float32Array(this.count)
+    this.pitch = new Float32Array(this.count)
+    this.roll = new Float32Array(this.count)
+    this.heading = new Float32Array(this.count)
+    this.speed = new Float32Array(this.count)
+    this.turn = new Float32Array(this.count)
+    this.curvature = new Float32Array(this.count)
+    this.length = new Float32Array(this.count)
+    this.phase = new Float32Array(this.count)
+    this.frequency = new Float32Array(this.count)
+    this.effort = new Float32Array(this.count)
+    this.motorGain = new Float32Array(this.count).fill(1)
+    this.individuality = new Float32Array(this.count)
+    this.cruiseSpeed = new Float32Array(this.count)
+    this.penIndex = new Uint8Array(this.count)
+    this.attention = new Int32Array(this.count * 3).fill(-1)
+    this.spines = new FoidSpines(this.count)
+    this.headCommand = new Float32Array(this.count)
+    this.bendMemory = new Float32Array(this.count)
+    this.flowCenterX = new Float32Array(this.count)
+    this.flowCenterZ = new Float32Array(this.count)
+    this.nextFlowX = new Float32Array(this.count)
+    this.nextFlowZ = new Float32Array(this.count)
+    this.speedRequest = new Float32Array(this.count)
+    this.decisionClock = new Float32Array(this.count)
+    this.burstClock = new Float32Array(this.count)
+    this.burstPeriod = new Float32Array(this.count)
+    this.burstFraction = new Float32Array(this.count)
+    this.roamPhase = new Float32Array(this.count)
+    this.roamRate = new Float32Array(this.count)
+    this.roamAmplitude = new Float32Array(this.count)
+    this.roamExtent = new Float32Array(this.count)
+    this.tripToken = new Int32Array(this.count).fill(-1)
+    this.tripX = new Float32Array(this.count)
+    this.tripZ = new Float32Array(this.count)
+    this.tripGoalLane = new Float32Array(this.count)
+    this.settledLane = new Float32Array(this.count)
+    this.tripDeadline = new Float32Array(this.count)
+    this.tripDistance = new Float32Array(this.count)
+    this.tripAlignment = new Float32Array(this.count)
+    this.bodyDepth = new Float64Array(this.count).fill(NaN)
+    this.downSpeed = new Float64Array(this.count)
+    this.pitchRate = new Float64Array(this.count)
+    this.rollRate = new Float64Array(this.count)
+    this.brake = new Float32Array(this.count)
+    this.alarm = new Float32Array(this.count)
+    this.feeding = new Float32Array(this.count)
+    this.verticalRequest = new Float32Array(this.count)
+    this.nextCurvature = new Float32Array(this.count)
+    this.next = new Int32Array(this.count)
+    this.senseX = new Float64Array(this.count)
+    this.senseZ = new Float64Array(this.count)
+    this.senseDepth = new Float32Array(this.count)
     const random = this.random = seededRandom(seed)
+    const { minSize, maxSize, minSpeed, maxSpeed } = this.fishTraits
+    const waterColumn = this.maxDepth - FISH_DEPTH.surfaceClearance
+    const defaultColumn = FISH_DEPTH.default - FISH_DEPTH.surfaceClearance
+    const depthBlend = this.emergeFromDepth ? START_DEPTH_BLEND : 0
+    const sizeScale = (maxSize - minSize) / (FISH_SIZE.max - FISH_SIZE.min)
+    const sizeOffset = minSize - FISH_SIZE.min * sizeScale
     let i = 0
     PENS.forEach((pen, p) => {
-      for (let j = 0; j < pen.population; j++, i++) {
+      const population = p === 0 ? this.mainPopulation : pen.population
+      for (let j = 0; j < population; j++, i++) {
         // Initial circulation is a starting condition, not a per-frame steering field.
         const theta = j * 2.399963229728653 + (random() - 0.5) * 0.12
         // Mixed age cohorts, not a small jitter around one adult size.
         const age = random()
-        this.length[i] = age < 0.24 ? FISH_SIZE.min + random() * 0.1
+        const cohortSize = age < 0.24 ? FISH_SIZE.min + random() * 0.1
           : age < 0.82 ? 0.54 + random() ** 1.2 * 0.14
             : 0.69 + random() * (FISH_SIZE.max - 0.69)
+        this.length[i] = cohortSize * sizeScale + sizeOffset
         const inner = 0.08 + this.length[i] * 0.18
         const radialSample = (j * 0.414213562373095 + random() * 0.28) % 1
-        const radius = inner + (0.94 - inner) * radialSample ** 0.95
-        this.x[i] = pen.x + Math.cos(theta) * pen.halfWidth * radius
-        this.z[i] = pen.z + Math.sin(theta) * pen.halfLength * radius
-        this.heading[i] = Math.atan2(Math.cos(theta) * pen.halfLength, -Math.sin(theta) * pen.halfWidth) + (random() - 0.5) * 0.13
-        this.baseDepth[i] = 0.2 + random() ** 1.1 * 1.08
-        this.depth[i] = this.baseDepth[i]
-        this.cruiseSpeed[i] = CRUISE_SPEED.min + random() ** 1.15 * (CRUISE_SPEED.max - CRUISE_SPEED.min)
+        const extent = inner + (0.94 - inner) * radialSample ** 0.8
+        const directionX = Math.cos(theta), directionZ = Math.sin(theta)
+        // A rounded rectangle reaches closer to the corners than an ellipse.
+        const radius = extent / (directionX ** 4 + directionZ ** 4) ** 0.25
+        this.roamExtent[i] = extent
+        this.x[i] = pen.x + directionX * pen.halfWidth * radius
+        this.z[i] = pen.z + directionZ * pen.halfLength * radius
+        this.heading[i] = Math.atan2(directionX ** 3 / pen.halfWidth, -(directionZ ** 3) / pen.halfLength) + (random() - 0.5) * 0.13
+        const cruisingDepth = 0.2 + random() ** 1.1 * 1.08
+        const lane = (cruisingDepth - FISH_DEPTH.surfaceClearance) / defaultColumn
+        this.settledLane[i] = lane
+        // Begin below the cruising lane so the school swims up into view.
+        this.depth[i] = FISH_DEPTH.surfaceClearance + (lane + (1 - lane) * depthBlend) * waterColumn
+        this.cruiseSpeed[i] = minSpeed + random() ** 1.15 * (maxSpeed - minSpeed)
         this.speed[i] = Math.max(MIN_SWIM_SPEED, this.cruiseSpeed[i] * (0.8 + random() * 0.2))
         this.speedRequest[i] = this.speed[i]
         this.phase[i] = random() * TAU
@@ -139,15 +319,46 @@ export class FishSchool {
         this.flowCenterX[i] += this.x[i] - oldX; this.flowCenterZ[i] += this.z[i] - oldZ
         this.spines.initialize(i, this.heading[i], this.length[i], this.x[i], this.z[i], this.speed[i])
         this.flowCenterX[i] += this.spines.centroidX[i]; this.flowCenterZ[i] += this.spines.centroidZ[i]
+        this.nextFlowX[i] = this.flowCenterX[i]; this.nextFlowZ[i] = this.flowCenterZ[i]
+        this.nextCurvature[i] = this.curvature[i]
       }
     })
   }
 
-  disturb(x: number, z: number, kind: Disturbance['kind'] = 'ripple') {
-    if (!PENS.some(p => Math.abs(x - p.x) < p.halfWidth && Math.abs(z - p.z) < p.halfLength)) return false
-    if (this.disturbances.length >= 8) this.disturbances.shift()
-    this.disturbances.push({ x, z, age: 0, strength: kind === 'food' ? 1.2 : 0.9, kind })
-    return true
+  getMaxDepth() { return this.maxDepth }
+  setMaxDepth(depth: number) {
+    if (Number.isFinite(depth)) this.maxDepth = clampMaxDepth(depth)
+  }
+
+  getSwimPersonality() { return this.personality }
+  setSwimPersonality(personality: Readonly<SwimPersonality>) { this.personality = personality }
+
+  /** Existing CPU-initialized traits and clocks seed the GPU without resampling fish. */
+  getNavigationSeed() {
+    return {
+      randomCursor: this.random.cursor(),
+      attention: this.attention,
+      headCommand: this.headCommand,
+      bendMemory: this.bendMemory,
+      decisionClock: this.decisionClock,
+      cruiseSpeed: this.cruiseSpeed,
+      motorGain: this.motorGain,
+      individuality: this.individuality,
+      roamExtent: this.roamExtent,
+      roamPhase: this.roamPhase,
+      roamRate: this.roamRate,
+      roamAmplitude: this.roamAmplitude,
+      curvature: this.curvature,
+      burstClock: this.burstClock,
+      burstPeriod: this.burstPeriod,
+      burstFraction: this.burstFraction,
+      phase: this.phase,
+      frequency: this.frequency,
+      effort: this.effort,
+      settledLane: this.settledLane,
+      flowCenterX: this.flowCenterX,
+      flowCenterZ: this.flowCenterZ,
+    }
   }
 
   private cellX(x: number, pen: Pen) { return clamp(Math.floor((x - pen.x + pen.halfWidth) / CELL), 0, COLS - 1) }
@@ -160,91 +371,120 @@ export class FishSchool {
     for (let step = 0; step < steps; step++) this.advance(dt / steps)
   }
 
-  advanceClock(dt: number) {
-    this.time += dt
-    for (let d = this.disturbances.length - 1; d >= 0; d--) {
-      this.disturbances[d].age += dt
-      if (this.disturbances[d].age > (this.disturbances[d].kind === 'food' ? 16 : 5)) this.disturbances.splice(d, 1)
-    }
-  }
-
   private advance(dt: number) {
     this.advanceClock(dt)
     this.heads.fill(-1)
     for (let i = 0; i < this.count; i++) {
       const p = this.penIndex[i], pen = PENS[p]
-      const cell = p * CELLS + this.cellZ(this.z[i] + this.spines.centroidZ[i], pen) * COLS
-        + this.cellX(this.x[i] + this.spines.centroidX[i], pen)
+      if (!(this.activePenMask & (1 << p))) continue
+      const x = this.senseX[i] = this.x[i] + this.spines.centroidX[i]
+      const z = this.senseZ[i] = this.z[i] + this.spines.centroidZ[i]
+      this.senseDepth[i] = Number.isFinite(this.bodyDepth[i]) ? this.bodyDepth[i] : this.depth[i]
+      const cell = p * CELLS + this.cellZ(z, pen) * COLS + this.cellX(x, pen)
       this.next[i] = this.heads[cell]; this.heads[cell] = i
     }
-    // All sensing reads the same snapshot. Motion, depth and motor integration happen later.
-    for (let i = 0; i < this.count; i++) this.sense(i, dt)
+    // Fish sense only their own pen. Advance the shared random sequence for inactive
+    // pens too, so a worker assigned a subset takes the same decisions as a full school.
+    const stride = this.realtime ? 2 : 1
+    const senseInterval = dt * stride
+    for (let i = this.sensingParity; i < this.count; i += stride) {
+      if (this.activePenMask & (1 << this.penIndex[i])) this.sense(i, senseInterval)
+      else if (this.beginDecision(i, senseInterval)) this.random()
+    }
+    if (this.realtime) this.sensingParity ^= 1
     this.spines.beginStep(this.time)
-    // All sensory clocks consume the same seeded random sequence. Unrelated
-    // pens can therefore be integrated in workers with identical trajectories.
     for (let i = 0; i < this.count; i++) if (this.activePenMask & (1 << this.penIndex[i])) this.swim(i, dt)
+  }
+
+  private beginDecision(i: number, dt: number) {
+    this.decisionClock[i] -= dt
+    if (this.decisionClock[i] > 0) return false
+    this.decisionClock[i] = 0.17 + this.random() * 0.15
+    return true
   }
 
   private sense(i: number, dt: number) {
     const p = this.penIndex[i], pen = PENS[p]
-    const x = this.x[i] + this.spines.centroidX[i], z = this.z[i] + this.spines.centroidZ[i], heading = this.heading[i]
+    const x = this.senseX[i], z = this.senseZ[i], depth = this.senseDepth[i], heading = this.heading[i], speed = this.speed[i]
     const fx = Math.cos(heading), fz = Math.sin(heading)
-    const course = this.speed[i] > 0.06 ? Math.atan2(this.spines.velocityZ[i], this.spines.velocityX[i]) : heading
+    const velocityX = this.spines.velocityX[i], velocityZ = this.spines.velocityZ[i]
+    const course = speed > 0.06 ? Math.atan2(velocityZ, velocityX) : heading
     const bodyLength = this.length[i] * FISH_LENGTH
+    const sensorRange = Math.max(1.25, bodyLength * 2.65), sensorRange2 = sensorRange ** 2
     const cx = this.cellX(x, pen), cz = this.cellZ(z, pen)
+    const minX = Math.max(cx - 2, this.cellX(x - sensorRange, pen))
+    const maxX = Math.min(cx + 2, this.cellX(x + sensorRange, pen))
+    const minZ = Math.max(cz - 2, this.cellZ(z - sensorRange, pen))
+    const maxZ = Math.min(cz + 2, this.cellZ(z + sensorRange, pen))
+    const leadMin = bodyLength * 0.5, leadWidth = bodyLength * 0.8, sideMin = -bodyLength * 0.45
+    const brakeReach = bodyLength * 1.7, desiredGap = 0.035 + speed * 0.12
+    const previousLeader = this.attention[i * 3]
     let front = -1, left = -1, right = -1
     let frontScore = Infinity, leftScore = Infinity, rightScore = Infinity
     let strongestPressure = 0, avoid = 0, brake = 0, depthPressure = 0
+    const personality = sampleSwimPersonality(this.individuality[i], this.time, this.personality)
     const paceVariation = 0.92 + Math.sin(this.time * (0.16 + this.individuality[i] * 0.07) + this.roamPhase[i]) * 0.25
       + Math.sin(this.time * 0.83 + this.roamPhase[i] * 2.3) * 0.09
-    let speedCap = this.cruiseSpeed[i] * paceVariation
+    let speedCap = this.cruiseSpeed[i] * paceVariation * personality.speedMultiplier
     // The short-range pressure field approximates near-field/lateral-line sensing;
     // social attention is forward-biased and topologically limited to three fish.
-    for (let gz = Math.max(0, cz - 2); gz <= Math.min(ROWS - 1, cz + 2); gz++) {
-      for (let gx = Math.max(0, cx - 2); gx <= Math.min(COLS - 1, cx + 2); gx++) {
-        for (let j = this.heads[p * CELLS + gz * COLS + gx]; j !== -1; j = this.next[j]) {
+    for (let gz = minZ; gz <= maxZ; gz++) {
+      const row = p * CELLS + gz * COLS
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let j = this.heads[row + gx]; j !== -1; j = this.next[j]) {
           if (j === i) continue
-          const dx = this.x[j] + this.spines.centroidX[j] - x, dz = this.z[j] + this.spines.centroidZ[j] - z
-          const dy = this.depth[j] - this.depth[i]
+          const dy = this.senseDepth[j] - depth
+          if (Math.abs(dy) > 0.52) continue
+          const dx = this.senseX[j] - x, dz = this.senseZ[j] - z
           const distance2 = dx * dx + dz * dz
-          if (distance2 > Math.max(1.25, bodyLength * 2.65) ** 2 || Math.abs(dy) > 0.52 || distance2 < 0.000001) continue
+          if (distance2 > sensorRange2 || distance2 < 0.000001) continue
           const along = dx * fx + dz * fz, lateral = -dx * fz + dz * fx
-          const otherLength = this.length[j] * FISH_LENGTH
-          const verticalWeight = Math.exp(-dy * dy / 0.058)
+          const sideDistance = Math.abs(lateral)
+          const combinedLength = bodyLength + this.length[j] * FISH_LENGTH
+          const longSpace = combinedLength * 0.48
+          const sideSpace = combinedLength * 0.145
           // Looming: assess the closest predicted body-space approach, not just distance now.
-          const rvx = this.spines.velocityX[j] - this.spines.velocityX[i]
-          const rvz = this.spines.velocityZ[j] - this.spines.velocityZ[i]
-          const approachTime = clamp(-(dx * rvx + dz * rvz) / (rvx * rvx + rvz * rvz + 0.015), 0, 0.65)
-          const predictedAlong = along + (rvx * fx + rvz * fz) * approachTime
-          const predictedSide = lateral + (-rvx * fz + rvz * fx) * approachTime
-          const longSpace = (bodyLength + otherLength) * 0.48
-          const sideSpace = (bodyLength + otherLength) * 0.145
-          const exclusion = (predictedAlong / longSpace) ** 2 + (predictedSide / sideSpace) ** 2 + (dy / 0.19) ** 2
-          const pressure = Math.max(0, 1.35 - exclusion) * (1 - approachTime * 0.42)
-          if (pressure > strongestPressure) {
-            strongestPressure = pressure
-            // Choose a side; a frontal obstruction primarily requests braking.
-            const side = Math.abs(lateral) < 0.005 ? (i < j ? -1 : 1) : -Math.sign(lateral)
-            avoid = side * pressure * (0.75 + Math.max(0, 0.4 - along) * 0.5)
+          const depthExclusion = (dy / 0.19) ** 2
+          if (depthExclusion < 1.35) {
+            const rvx = this.spines.velocityX[j] - velocityX
+            const rvz = this.spines.velocityZ[j] - velocityZ
+            const approachTime = clamp(-(dx * rvx + dz * rvz) / (rvx * rvx + rvz * rvz + 0.015), 0, 0.65)
+            const predictedAlong = along + (rvx * fx + rvz * fz) * approachTime
+            const predictedSide = lateral + (-rvx * fz + rvz * fx) * approachTime
+            const exclusion = (predictedAlong / longSpace) ** 2 + (predictedSide / sideSpace) ** 2 + depthExclusion
+            const pressure = Math.max(0, 1.35 - exclusion) * (1 - approachTime * 0.42)
+            if (pressure > strongestPressure) {
+              strongestPressure = pressure
+              // Choose a side; a frontal obstruction primarily requests braking.
+              const side = sideDistance < 0.005 ? (i < j ? -1 : 1) : -Math.sign(lateral)
+              avoid = side * pressure * (0.75 + Math.max(0, 0.4 - along) * 0.5)
+            }
+            if (exclusion < 1.1 && Math.abs(dy) > 0.018) depthPressure -= Math.sign(dy) * (1.1 - exclusion) * 0.09
           }
-          if (along > 0 && along < bodyLength * 1.7 && Math.abs(lateral) < sideSpace * 0.95) {
-            const gap = along - (bodyLength + otherLength) * 0.48
-            const desiredGap = 0.035 + this.speed[i] * 0.12
-            const closing = Math.max(0, this.speed[i] - this.speed[j])
+          // Full vertical weight is an optimistic bound on salience. Distant or
+          // incompatible fish that cannot win a slot do not need an exponential.
+          const bestScore = distance2 / 1.3 + sideDistance * 0.45
+          const leaderWeight = previousLeader === j ? 0.65 : 1
+          const canLead = along > leadMin && sideDistance < leadWidth && (bestScore + sideDistance * 0.8) * leaderWeight < frontScore
+          const canFollowSide = along > sideMin && lateral !== 0 && bestScore < (lateral > 0 ? leftScore : rightScore)
+          const canBrake = along > 0 && along < brakeReach && sideDistance < sideSpace * 0.95
+          if (!canLead && !canFollowSide && !canBrake) continue
+          const verticalWeight = Math.exp(-dy * dy / 0.058)
+          if (canBrake) {
+            const gap = along - longSpace
+            const closing = Math.max(0, speed - this.speed[j])
             const obstruction = clamp((desiredGap - gap) / (bodyLength * 0.7), 0, 1) * verticalWeight
             brake = Math.max(brake, obstruction * (0.7 + closing))
             speedCap = Math.min(speedCap, this.speed[j] + Math.max(-0.15, gap - desiredGap) * verticalWeight * 0.7 + (1 - verticalWeight) * bodyLength)
           }
-          if (exclusion < 1.1 && Math.abs(dy) > 0.018) depthPressure -= Math.sign(dy) * (1.1 - exclusion) * 0.09
           // Apparent size and frontal position determine salience, with no global averaging.
-          const score = distance2 / (0.3 + verticalWeight) + Math.abs(lateral) * 0.45
-          const compatibility = Math.cos(this.heading[j] - heading)
-          const leaderScore = (score + (1 - compatibility) * bodyLength * 3 + Math.abs(lateral) * 0.8)
-            * (this.attention[i * 3] === j ? 0.65 : 1)
-          if (along > bodyLength * 0.5 && Math.abs(lateral) < bodyLength * 0.8 && compatibility > 0.35 && leaderScore < frontScore) {
-            front = j; frontScore = leaderScore
+          const score = distance2 / (0.3 + verticalWeight) + sideDistance * 0.45
+          if (canLead) {
+            const compatibility = Math.cos(this.heading[j] - heading)
+            const leaderScore = (score + (1 - compatibility) * bodyLength * 3 + sideDistance * 0.8) * leaderWeight
+            if (compatibility > 0.35 && leaderScore < frontScore) { front = j; frontScore = leaderScore }
           }
-          if (along > -bodyLength * 0.45) {
+          if (canFollowSide) {
             if (lateral > 0 && score < leftScore) { left = j; leftScore = score }
             if (lateral < 0 && score < rightScore) { right = j; rightScore = score }
           }
@@ -264,9 +504,9 @@ export class FishSchool {
     }
     this.nextFlowX[i] = this.flowCenterX[i] + (centerX / centerWeight - this.flowCenterX[i]) * dt * 2.4
     this.nextFlowZ[i] = this.flowCenterZ[i] + (centerZ / centerWeight - this.flowCenterZ[i]) * dt * 2.4
-    this.decisionClock[i] -= dt
-    if (this.decisionClock[i] <= 0) {
-      this.decisionClock[i] = 0.17 + this.random() * 0.15
+    const decide = this.beginDecision(i, dt)
+    const tripHeading = this.updateTrip(i, pen, x, z, course, decide)
+    if (decide) {
       // Use the learned local flow as a prediction; a neighbor's trail corrects it.
       const flowX = x - this.flowCenterX[i], flowZ = z - this.flowCenterZ[i]
       const flowRadius = Math.max(bodyLength * 1.1, Math.hypot(flowX, flowZ))
@@ -277,9 +517,27 @@ export class FishSchool {
         && Math.hypot(this.x[front] + this.spines.centroidX[front] - x, this.z[front] + this.spines.centroidZ[front] - z) < bodyLength * 1.8) {
         excursion += (leftScore > rightScore ? 1 : -1) * 0.18
       }
-      const flowHeading = Math.atan2(flowX, -flowZ) + excursion
-      const flowCurvature = 0.65 / flowRadius + this.bendMemory[i] * 0.35
-        + clamp(angleDelta(flowHeading, course), -1.1, 1.1) * 1.15 / bodyLength
+      // Blend the learned turn with the tangent of the pen's rounded rectangle.
+      // Each fish's preferred distance from the edge drifts as it swims.
+      const penX = (x - pen.x) / pen.halfWidth, penZ = (z - pen.z) / pen.halfLength
+      const penExtent = (penX ** 4 + penZ ** 4) ** 0.25
+      const preferredReach = 0.5 + (this.roamExtent[i] - 0.5) * FISH_ROAM_ROUTE.spread
+      const outer = clamp((this.roamExtent[i] - FISH_ROAM_ROUTE.outerStart) / (FISH_ROAM_ROUTE.outerFull - FISH_ROAM_ROUTE.outerStart), 0, 1)
+      const edgeReach = (this.realtime ? FISH_ROAM_ROUTE.outerReach : FISH_ROAM_ROUTE.articulatedOuterReach) * outer * outer * (3 - 2 * outer)
+      const reach = clamp(preferredReach + edgeReach + excursion * FISH_ROAM_ROUTE.excursion, FISH_ROAM_ROUTE.min, FISH_ROAM_ROUTE.max)
+      const edgeCorrection = clamp((penExtent - reach) * FISH_ROAM_ROUTE.correctionGain, -FISH_ROAM_ROUTE.maxCorrection, FISH_ROAM_ROUTE.maxCorrection)
+      const normalX = penX ** 3 / pen.halfWidth, normalZ = penZ ** 3 / pen.halfLength
+      const reverse = personality.direction < 0 ? Math.PI : 0
+      const perimeterHeading = Math.atan2(normalX, -normalZ) + reverse + personality.direction * edgeCorrection
+      const localHeading = Math.atan2(flowX, -flowZ) + reverse
+      const flowHeading = localHeading + angleDelta(perimeterHeading, localHeading) * (this.realtime ? 0.93 : 0.74) + excursion * 0.4
+      // Curvature of the rounded contour is low along its sides and rises at the turns.
+      const contourBend = this.realtime
+        ? Math.min(2.2 / bodyLength, (3 * (penX * normalZ / pen.halfWidth) ** 2 + 3 * (penZ * normalX / pen.halfLength) ** 2)
+          / Math.max(1e-6, Math.hypot(normalX, normalZ) ** 3))
+        : 0.3 / flowRadius + this.bendMemory[i] * 0.22
+      const flowCurvature = personality.direction * contourBend
+        + clamp(angleDelta(flowHeading, course), -1.1, 1.1) * (this.realtime ? 1.9 : 1.15) / bodyLength
       let curvature = flowCurvature
       if (front !== -1) {
         const lookAhead = bodyLength * 0.72
@@ -308,17 +566,22 @@ export class FishSchool {
           curvature += Math.sign(side) * Math.max(0, distance / bodyLength - 1.15) * 0.22 / bodyLength
         }
       }
+      if (tripHeading !== null) {
+        const tripBend = clamp(angleDelta(tripHeading, course) * 1.8, -1.45, 1.45) / bodyLength
+        curvature = tripBend * 0.94 + curvature * 0.06
+      }
       curvature += (this.random() - 0.5) * 0.1 / bodyLength
       this.headCommand[i] = clamp(curvature, -2.8 / bodyLength, 2.8 / bodyLength)
     }
     // Three nose probes anticipate the enclosure; a turn begins before contact.
-    const reach = bodyLength * 0.55 + this.speed[i] * 0.9
+    const reach = bodyLength * FISH_WALL_LOOKAHEAD.probeBody + this.speed[i] * FISH_WALL_LOOKAHEAD.probeSpeed
     let wallTurn = 0, wallPressure = 0
-    for (const offset of [-0.32, 0, 0.32]) {
-      const probeX = this.x[i] - pen.x + Math.cos(heading + offset) * reach
-      const probeZ = this.z[i] - pen.z + Math.sin(heading + offset) * reach
-      const inwardX = -Math.sign(probeX) * Math.max(0, Math.abs(probeX) - pen.halfWidth + 0.35)
-      const inwardZ = -Math.sign(probeZ) * Math.max(0, Math.abs(probeZ) - pen.halfLength + 0.35)
+    for (let probe = -1; probe <= 1; probe++) {
+      const angle = heading + probe * FISH_WALL_LOOKAHEAD.probeAngle
+      const probeX = this.x[i] - pen.x + Math.cos(angle) * reach
+      const probeZ = this.z[i] - pen.z + Math.sin(angle) * reach
+      const inwardX = -Math.sign(probeX) * Math.max(0, Math.abs(probeX) - pen.halfWidth + FISH_WALL_LOOKAHEAD.noseClearance)
+      const inwardZ = -Math.sign(probeZ) * Math.max(0, Math.abs(probeZ) - pen.halfLength + FISH_WALL_LOOKAHEAD.noseClearance)
       const pressure = Math.hypot(inwardX, inwardZ)
       wallTurn += (-inwardX * fz + inwardZ * fx) * 2.1
       wallPressure = Math.max(wallPressure, pressure)
@@ -331,9 +594,11 @@ export class FishSchool {
       if (distance > 3) continue
       const lateral = -dx * fz + dz * fx
       if (event.kind === 'food') {
-        const attraction = Math.min(1, event.age * 0.8) * Math.min(1, (16 - event.age) / 5)
+        const proximity = Math.max(0, 1 - Math.hypot(distance, depth * FEED_RESPONSE.depthWeight) / FEED_RESPONSE.radius)
+        const attraction = proximity * event.strength * Math.min(1, event.age * 0.8)
+          * clamp((FEED_RESPONSE.lifetime - event.age) / FEED_RESPONSE.fade, 0, 1)
         disturbanceTurn += clamp(lateral / distance, -1, 1) * attraction * 1.45
-        feeding = Math.max(feeding, Math.max(0, 1 - distance / 2.4) * attraction)
+        feeding = Math.max(feeding, attraction)
       } else {
         const pressure = Math.exp(-distance * 1.25 - event.age * 1.4) * event.strength * 3.2
         disturbanceTurn -= lateral / distance * pressure * 2.4
@@ -343,20 +608,69 @@ export class FishSchool {
     // Navigation requests a route, then muscle/fin execution supplies the yaw.
     let curvatureRequest = this.headCommand[i]
       + (wallTurn + avoid * 0.32 + disturbanceTurn) / Math.max(0.35, this.speed[i])
+    const bread = this.breadTargets.get(i)
+    if (bread) {
+      const dx = bread.x - this.x[i], dz = bread.z - this.z[i]
+      const aim = angleDelta(Math.atan2(dz, dx), heading)
+      const distance = Math.hypot(dx, dz)
+      curvatureRequest = (3.2 * aim + wallTurn + avoid * 0.22) / Math.max(0.25, this.speed[i])
+      speedCap = clamp(0.26 + distance * 1.42, 0.26, 1.23) * (0.64 + 0.36 * Math.max(0, Math.cos(aim)))
+      brake *= 0.38
+    }
     curvatureRequest = clamp(curvatureRequest, -MAX_BODY_CURVATURE / bodyLength, MAX_BODY_CURVATURE / bodyLength)
     curvatureRequest = this.anticipateWall(i, curvatureRequest)
     // Wall/collision reflexes remain live between the asynchronous social decisions.
     this.verticalRequest[i] = clamp(depthPressure, -0.12, 0.12)
     this.brake[i] = clamp(brake + wallPressure * 0.2, 0, 1.2)
-    const minimumPace = MIN_SWIM_SPEED * (1 - Math.min(0.8, this.brake[i] * 0.7))
+    // Keep one slow leader from stalling a crowded real-time pen.
+    const minimumPace = this.realtime ? Math.max(MIN_SWIM_SPEED, this.cruiseSpeed[i] * 0.54)
+      : MIN_SWIM_SPEED * (1 - Math.min(0.8, this.brake[i] * 0.7))
     this.speedRequest[i] = clamp(speedCap * (1 + alarm * 0.3), minimumPace, bodyLength * (2.2 + alarm * 0.2))
     this.alarm[i] = alarm; this.feeding[i] = feeding
     // Reuse a dedicated next-state value rather than altering another fish's sensed pose.
     this.nextCurvature[i] = clamp(curvatureRequest, -MAX_BODY_CURVATURE / bodyLength, MAX_BODY_CURVATURE / bodyLength)
   }
 
+  private updateTrip(i: number, pen: Pen, x: number, z: number, course: number, decide: boolean) {
+    const localX = x - pen.x, localZ = z - pen.z
+    const currentLane = clamp((this.depth[i] - FISH_DEPTH.surfaceClearance) / (this.maxDepth - FISH_DEPTH.surfaceClearance), 0, 1)
+    let token = this.tripToken[i]
+    if (token >= 0) {
+      const enabled = (token % 2 === 0 ? this.personality.crossings : this.personality.restlessness) > 0
+      const distance = Math.hypot(this.tripX[i] - localX, this.tripZ[i] - localZ)
+      if (!enabled || distance < 0.38 || this.time >= this.tripDeadline[i]) {
+        this.settledLane[i] = currentLane
+        this.tripToken[i] = token = -2 - token
+        this.tripDeadline[i] = this.time + 2.2
+      }
+    }
+    if (token < 0 && decide && this.time >= this.tripDeadline[i]) {
+      const next = sampleSwimTrip(this.individuality[i], this.time, this.personality, this.maxDepth)
+      if (next >= 0 && token !== -2 - next) {
+        const target = swimTripTarget(localX, localZ, pen.halfWidth, pen.halfLength, course, this.individuality[i], next)
+        this.tripX[i] = target.x
+        this.tripZ[i] = target.z
+        this.tripGoalLane[i] = swimTripDepth(currentLane, this.individuality[i], next)
+        this.tripToken[i] = token = next
+        this.tripDeadline[i] = this.time + (next % 2 === 0 ? 25 : 13)
+      }
+    }
+    if (token < 0) {
+      this.tripDistance[i] = 0.65
+      this.tripAlignment[i] = 1
+      return null
+    }
+    const dx = this.tripX[i] - localX, dz = this.tripZ[i] - localZ
+    const heading = Math.atan2(dz, dx)
+    // Finish the climb or dive as the fish eases back into the school.
+    this.tripDistance[i] = Math.max(0.48, Math.hypot(dx, dz) - 0.32)
+    this.tripAlignment[i] = Math.max(0, Math.cos(heading - course))
+    return heading
+  }
+
   private swim(i: number, dt: number) {
     const bodyLength = this.length[i] * FISH_LENGTH
+    const bread = this.breadTargets.get(i)
     const bendRate = clamp((this.nextCurvature[i] - this.curvature[i]) / 0.12, -10 / bodyLength, 10 / bodyLength)
     this.curvature[i] += bendRate * dt
     this.flowCenterX[i] = this.nextFlowX[i]; this.flowCenterZ[i] = this.nextFlowZ[i]
@@ -370,7 +684,7 @@ export class FishSchool {
     const requestedPace = this.speedRequest[i] / bodyLength
     const drive = clamp(0.34 + requestedPace * 0.78 + speedError * 1.4 + this.alarm[i] * 0.22, 0.14, 1.35)
     const restartEffort = forwardVelocity < MIN_SWIM_SPEED ? 0.4 + Math.max(0, speedError) * 0.8 : 0
-    const targetEffort = Math.max((0.1 + kick * 0.96) * drive, restartEffort)
+    const targetEffort = Math.max((0.1 + Math.max(kick, bread ? 0.58 : 0) * 0.96) * drive, restartEffort)
       * (1 - this.brake[i] * 0.5) * this.motorGain[i]
     this.effort[i] += (targetEffort - this.effort[i]) * (1 - Math.exp(-dt / 0.09))
     const targetFrequency = clamp((0.7 + requestedPace * 2.3 + Math.max(0, speedError) * 0.8 + this.alarm[i] * 0.3)
@@ -382,24 +696,47 @@ export class FishSchool {
     command.turn = clamp(this.curvature[i] * forwardSpeed, -MAX_TURN_RATE, MAX_TURN_RATE)
     command.effort = this.effort[i]; command.frequency = this.frequency[i]
     command.phase = this.phase[i]; command.gain = this.motorGain[i]
-    command.power = clamp(Math.max(0, speedError) * 0.9 + this.alarm[i] * 0.5, 0, 1)
+    command.power = clamp(Math.max(0, speedError) * 0.9 + this.alarm[i] * 0.5 + (bread ? 0.24 : 0), 0, 1)
     command.brake = clamp(this.brake[i] + Math.max(0, -speedError) + Math.max(0, -forwardVelocity / bodyLength) * 0.5, 0, 1.5)
-    this.spines.advance(i, this.length[i], command, dt, this.bounds[this.penIndex[i]])
-    this.x[i] = this.spines.headX[i]; this.z[i] = this.spines.headZ[i]
-    this.heading[i] = this.spines.heading[i]
-    this.turn[i] += (this.spines.courseRate[i] - this.turn[i]) * (1 - Math.exp(-dt / 0.24))
-    this.speed[i] = Math.hypot(this.spines.velocityX[i], this.spines.velocityZ[i])
-    const targetDepth = this.baseDepth[i] + Math.sin(this.time * (0.16 + this.individuality[i] * 0.2) + this.roamPhase[i]) * 0.08
+    const lane = this.tripToken[i] >= 0 ? this.tripGoalLane[i] : this.settledLane[i]
+    const targetDepth = bread ? BREAD_SURFACE_DEPTH : FISH_DEPTH.surfaceClearance + lane * (this.maxDepth - FISH_DEPTH.surfaceClearance)
       + this.verticalRequest[i] - this.feeding[i] * 0.42
-    this.depth[i] += (clamp(targetDepth, 0.18, 1.5) - this.depth[i]) * dt * 0.9
-    this.spines.record(i, this.x[i] + this.spines.centroidX[i], this.z[i] + this.spines.centroidZ[i])
+    const depth = Number.isFinite(this.bodyDepth[i]) ? this.bodyDepth[i] : this.depth[i]
+    const bounds = this.bounds[this.penIndex[i]]
+    const spatial = this.spines.advanceSpatial(i, this.length[i], command, {
+      depth,
+      downSpeed: this.downSpeed[i],
+      pitch: this.pitch[i],
+      pitchRate: this.pitchRate[i],
+      roll: this.roll[i],
+      rollRate: this.rollRate[i],
+    }, {
+      targetDepth, maxDepth: this.maxDepth, distance: bread ? 0.48 : this.tripDistance[i] || 0.65,
+      alignment: bread ? 1 : this.tripToken[i] >= 0 ? this.tripAlignment[i] : 1,
+      surfaceBite: bread ? 1 : 0,
+      priorCourseRate: this.turn[i],
+    }, dt, bounds, this.realtime ? this.speedRequest[i] : undefined)
+    this.bodyDepth[i] = spatial.depth
+    this.downSpeed[i] = spatial.downSpeed
+    this.pitch[i] = spatial.pitch
+    this.pitchRate[i] = spatial.pitchRate
+    this.roll[i] = spatial.roll
+    this.rollRate[i] = spatial.rollRate
+    this.x[i] = this.spines.headX[i]; this.z[i] = this.spines.headZ[i]
+    this.depth[i] = this.spines.headDepth[i]
+    this.heading[i] = this.spines.heading[i]
+    this.turn[i] = this.spines.filteredCourseRate[i]
+    this.speed[i] = Math.hypot(this.spines.velocityX[i], this.spines.velocityZ[i])
+    this.spines.record(i, this.spines.centerX[i], this.spines.centerZ[i])
   }
 
   private anticipateWall(i: number, requested: number) {
     const pen = PENS[this.penIndex[i]], length = this.length[i] * FISH_LENGTH
-    const horizon = length * 0.85 + this.speed[i] * 0.9
+    const horizon = length * FISH_WALL_LOOKAHEAD.horizonBody + this.speed[i] * FISH_WALL_LOOKAHEAD.horizonSpeed
     if (Math.min(pen.halfWidth - Math.abs(this.x[i] - pen.x), pen.halfLength - Math.abs(this.z[i] - pen.z)) > horizon + 0.4) return requested
-    const clearance = this.length[i] * 0.22 + 0.065 + length / SPINE_LINKS
+    const clearance = this.length[i] * FISH_WALL_LOOKAHEAD.bodyClearance + FISH_WALL_LOOKAHEAD.margin
+    // Muscle-driven turns need more lead time when traveling toward the net.
+    const noseReach = length / SPINE_LINKS + (this.realtime ? 0 : FISH_WALL_LOOKAHEAD.articulatedNoseRoom)
     const score = (target: number) => {
       let x = this.x[i] - pen.x, z = this.z[i] - pen.z, heading = this.heading[i], curvature = this.curvature[i], worst = 0
       const distance = horizon / 8
@@ -407,9 +744,12 @@ export class FishSchool {
       for (let probe = 0; probe < 8; probe++) {
         curvature += (target - curvature) * response
         const change = curvature * distance
-        x += Math.cos(heading + change * 0.5) * distance; z += Math.sin(heading + change * 0.5) * distance
+        const dx = Math.cos(heading + change * 0.5), dz = Math.sin(heading + change * 0.5)
+        x += dx * distance; z += dz * distance
         heading += change
-        worst = Math.max(worst, Math.abs(x) - pen.halfWidth + clearance, Math.abs(z) - pen.halfLength + clearance)
+        // The nose only needs extra room in the direction of travel.
+        worst = Math.max(worst, Math.abs(x) - pen.halfWidth + clearance + Math.abs(dx) * noseReach,
+          Math.abs(z) - pen.halfLength + clearance + Math.abs(dz) * noseReach)
       }
       return worst
     }
