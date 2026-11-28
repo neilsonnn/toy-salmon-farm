@@ -62,9 +62,12 @@ describe('Foids schooling with physical swimmers', () => {
   })
 
   it('sustains a moving mill for a minute without net crossings, backwards wriggling or broken bodies', async () => {
-    // Run the detailed solver with a smaller main school. The real-time path has
-    // separate coverage at 1,000 fish.
-    const school = new FishSchool(undefined, undefined, { mainPopulation: 144 })
+    // Exercise each pen shape for the full minute. The real-time test covers all pens at once.
+    const detailedPens = [0, PENS.findIndex(pen => pen.columns === 2), PENS.findIndex(pen => pen.rows === 2),
+      PENS.findIndex(pen => pen.columns === 3)]
+    const mask = detailedPens.reduce((active, pen) => active | (1 << pen), 0)
+    const school = new FishSchool(undefined, mask, { mainPopulation: 144 })
+    const testedFish = Array.from(school.penIndex.keys()).filter(fish => detailedPens.includes(school.penIndex[fish]))
     // Verify the sustained mill independently of deliberate trips away from it.
     school.setSwimPersonality({ ...school.getSwimPersonality(), restlessness: 0, crossings: 0 })
     let reverse = 0, samples = 0, angularTravel = 0, slip = 0, maxResidual = 0
@@ -78,7 +81,7 @@ describe('Foids schooling with physical swimmers', () => {
         angularTravel += Math.atan2(Math.sin(angle - lastAngles[i]), Math.cos(angle - lastAngles[i]))
         lastAngles[i] = angle
       }
-      for (let i = 0; i < school.count; i++) {
+      for (const i of testedFish) {
         if (!Number.isFinite(school.x[i] + school.z[i] + school.heading[i] + school.speed[i])) throw new Error('Nonfinite fish ' + i)
         maxResidual = Math.max(maxResidual, school.spines.solverResidual[i])
         if (step > 180) {
