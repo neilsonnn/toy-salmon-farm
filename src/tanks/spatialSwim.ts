@@ -91,8 +91,10 @@ export function stepSpatialFish(state: SpatialState, drive: SpatialDrive, dt: nu
     const rise = bite * clamp(-error * 5.2 + downSpeed * 2.3, 0, 3.4)
     downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * Math.cos(roll) - rise) * step
     const next = depth + downSpeed * step
-    if (next < Math.min(top, depth)) {
-      depth = Math.min(top, depth)
+    // A fish already above normal clearance can sink back after a bite.
+    const upperLimit = bite === 0 && depth < SURFACE ? depth : top
+    if (next < upperLimit) {
+      depth = upperLimit
       downSpeed = Math.max(0, downSpeed)
     } else if (next > bottom && depth <= bottom) {
       depth = bottom
@@ -178,8 +180,9 @@ export const SPATIAL_SWIM_WGSL = /* wgsl */ `
       let rise = drive.surfaceBite * clamp(-error * 5.2 + root.downSpeed * 2.3, 0.0, 3.4);
       root.downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * cos(root.roll) - rise) * step;
       let next = root.depth + root.downSpeed * step;
-      if (next < min(top, root.depth)) {
-        root.depth = min(top, root.depth);
+      let upperLimit = select(top, root.depth, drive.surfaceBite == 0.0 && root.depth < SPATIAL_SURFACE);
+      if (next < upperLimit) {
+        root.depth = upperLimit;
         root.downSpeed = max(0.0, root.downSpeed);
       } else if (next > bottom && root.depth <= bottom) {
         root.depth = bottom;

@@ -62,7 +62,7 @@ describe('Foids schooling with physical swimmers', () => {
   })
 
   it('sustains a moving mill for a minute without net crossings, backwards wriggling or broken bodies', async () => {
-    // Keep the detailed solver's original workload. The interactive school has
+    // Run the detailed solver with a smaller main school. The real-time path has
     // separate coverage at 1,000 fish.
     const school = new FishSchool(undefined, undefined, { mainPopulation: 144 })
     // Verify the sustained mill independently of deliberate trips away from it.
@@ -250,7 +250,7 @@ describe('Real-time schooling', () => {
   it('circulates 1,000 fish in the main pen, stays inside the nets, and respects a shallower depth', () => {
     const school = new FishSchool(undefined, undefined, { mainPopulation: 1000, realtime: true })
     expect(school.penIndex.filter(index => index === 0)).toHaveLength(1000)
-    expect(school.penIndex.filter(index => index !== 0)).toHaveLength(176)
+    expect(school.penIndex.filter(index => index !== 0)).toHaveLength(FISH_COUNT - PENS[0].population)
     school.setMaxDepth(FISH_DEPTH.min)
     for (let frame = 0; frame < 600; frame++) {
       school.step(1 / 60)
