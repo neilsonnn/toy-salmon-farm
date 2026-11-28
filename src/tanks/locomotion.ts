@@ -57,7 +57,7 @@ export const DETAILED_STATE_FLOATS = 64
 export interface SwimCommand { turn: number; effort: number; frequency: number; phase: number; gain: number; brake: number; finActivity?: number; bodyActivity?: number; power?: number }
 export interface SwimBounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface FluidModel { addedMass: number; resistance: number; circulation?: number }
-type SpatialTarget = Pick<SpatialDrive, 'targetDepth' | 'maxDepth' | 'alignment' | 'distance' | 'surfaceBite'> & { priorCourseRate?: number }
+type SpatialTarget = Pick<SpatialDrive, 'targetDepth' | 'maxDepth' | 'alignment' | 'distance' | 'feedingManeuver'> & { priorCourseRate?: number }
 
 function strokeWaveGain(profile: Readonly<StrokeBalance>, head: number, tail: number) {
   return profile.amplitude * (1 + (profile.headSway - 1) * head + (profile.bodyFlex - 1) * (1 - head - tail) + (profile.tailDrive - 1) * tail)
@@ -368,7 +368,7 @@ export class FoidSpines {
       maxDepth: target.maxDepth,
       distance: target.distance,
       alignment: target.alignment,
-      surfaceBite: target.surfaceBite,
+      feedingManeuver: target.feedingManeuver,
       forwardSpeed: this.velocityX[i] * Math.cos(heading) + this.velocityZ[i] * Math.sin(heading),
       forwardDrive,
       yawRate: this.filteredCourseRate[i],

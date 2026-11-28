@@ -23,7 +23,7 @@ export interface SpatialDrive {
   bodyLength: number
   finFeather: number
   waterResistance: number
-  surfaceBite?: number
+  feedingManeuver?: number
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
@@ -49,19 +49,22 @@ export function stepSpatialFish(state: SpatialState, drive: SpatialDrive, dt: nu
   const finFlow = flow + 0.11 * effort * effort * water
   const pitchInertia = 0.018 + 0.09 * bodyLength * bodyLength
   const rollInertia = 0.006 + 0.028 * bodyLength * bodyLength
-  const pitchLimit = Math.min(MAX_PITCH, Math.asin(clamp((maxDepth - SURFACE - 0.04) / (2 * BODY_REACH * bodyLength), 0, 1)))
+  const maneuver = drive.feedingManeuver ?? 0
+  const diving = maneuver < 0, bite = Math.max(0, maneuver)
+  const pitchLimit = Math.min(diving ? 0.76 : MAX_PITCH, Math.asin(clamp((maxDepth - SURFACE - 0.04) / (2 * BODY_REACH * bodyLength), 0, 1)))
   const bankAim = clamp(Math.atan2(drive.yawRate * speed, 1.35), -MAX_ROLL, MAX_ROLL)
-  const bite = drive.surfaceBite ?? 0
   const surface = SURFACE + (BREAD_SURFACE_DEPTH - SURFACE) * bite
   const targetDepth = clamp(drive.targetDepth, surface, maxDepth)
   const finEfficiency = 0.82 + 0.18 * Math.cos(drive.finFeather)
 
   for (let substep = 0; substep < 2; substep++) {
     const error = targetDepth - depth
+    if (diving && error > 0.03) downSpeed = Math.max(0, downSpeed)
     const recovery = depth > maxDepth ? 1 : alignment
     const desiredDown = clamp(error / Math.max(distance, 0.48), -0.42 - 0.23 * bite, 0.42) * speed * recovery
     const flightPitch = Math.atan2(-desiredDown, Math.max(0.08, speed))
-    const pitchAim = clamp(flightPitch + (downSpeed - desiredDown) * 1.7, -pitchLimit, pitchLimit)
+    const pitchAim = diving ? -pitchLimit * clamp(error / 0.27, 0, 1)
+      : clamp(flightPitch + (downSpeed - desiredDown) * 1.7, -pitchLimit, pitchLimit)
     const elevator = gain * clamp((pitchAim - pitch) * 4.6 - pitchRate * 0.85, -0.65, 0.65)
     const aileron = gain * clamp((bankAim - roll) * 3.8 - rollRate * 0.8, -0.60, 0.60)
     const finLift = 7.0 * finFlow * elevator * finEfficiency
@@ -72,6 +75,7 @@ export function stepSpatialFish(state: SpatialState, drive: SpatialDrive, dt: nu
     const pitchTorque = finLift * bodyLength * 0.26
     const rollTorque = differentialLift * bodyLength * 0.18
     pitchRate += (pitchTorque / pitchInertia - ((1.5 + speed) * pitchRate + 0.55 * pitch) * water) * step
+    if (diving) pitchRate += ((pitchAim - pitch) * 58 - pitchRate * 9) * step
     rollRate += (rollTorque / rollInertia - ((1.7 + speed) * rollRate + 0.8 * roll) * water) * step
     pitch = clamp(pitch + pitchRate * step, -pitchLimit, pitchLimit)
     roll = clamp(roll + rollRate * step, -MAX_ROLL, MAX_ROLL)
@@ -89,15 +93,16 @@ export function stepSpatialFish(state: SpatialState, drive: SpatialDrive, dt: nu
     const activeContact = topPressure > 0 || bottomPressure > 0 ? 3.4 : 0
     const drag = ((0.4 + 0.8 * speed + 2.1 * Math.abs(downSpeed)) * water + activeContact) * downSpeed
     const rise = bite * clamp(-error * 5.2 + downSpeed * 2.3, 0, 3.4)
-    downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * Math.cos(roll) - rise) * step
+    const diveDrive = diving ? clamp(error * 15 - downSpeed * 5.3, -4, 6.4) : 0
+    downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * Math.cos(roll) - rise + diveDrive) * step
     const next = depth + downSpeed * step
-    // A fish already above normal clearance can sink back after a bite.
-    const upperLimit = bite === 0 && depth < SURFACE ? depth : top
+    const upperLimit = diving ? Math.min(depth, top) : bite === 0 && depth < SURFACE ? depth : top
+    const lowerLimit = diving ? Math.min(bottom, targetDepth) : bottom
     if (next < upperLimit) {
       depth = upperLimit
       downSpeed = Math.max(0, downSpeed)
-    } else if (next > bottom && depth <= bottom) {
-      depth = bottom
+    } else if (next > lowerLimit && depth <= lowerLimit) {
+      depth = lowerLimit
       downSpeed = Math.min(0, downSpeed)
     } else depth = next
   }
@@ -126,7 +131,7 @@ export const SPATIAL_SWIM_WGSL = /* wgsl */ `
   }
   struct SpatialDrive {
     targetDepth: f32, maxDepth: f32, alignment: f32, distance: f32, forwardSpeed: f32,
-    forwardDrive: f32, yawRate: f32, effort: f32, gain: f32, bodyLength: f32, finFeather: f32, waterResistance: f32, surfaceBite: f32,
+    forwardDrive: f32, yawRate: f32, effort: f32, gain: f32, bodyLength: f32, finFeather: f32, waterResistance: f32, feedingManeuver: f32,
   }
 
   fn stepSpatialFish(state: SpatialState, drive: SpatialDrive, dt: f32) -> SpatialState {
@@ -141,18 +146,22 @@ export const SPATIAL_SWIM_WGSL = /* wgsl */ `
     let length = drive.bodyLength;
     let pitchInertia = 0.018 + 0.09 * length * length;
     let rollInertia = 0.006 + 0.028 * length * length;
-    let pitchLimit = min(SPATIAL_MAX_PITCH, asin(clamp((drive.maxDepth - SPATIAL_SURFACE - 0.04) / (2.0 * SPATIAL_BODY_REACH * length), 0.0, 1.0)));
+    let diving = drive.feedingManeuver < 0.0;
+    let bite = max(0.0, drive.feedingManeuver);
+    let pitchLimit = min(select(SPATIAL_MAX_PITCH, 0.76, diving), asin(clamp((drive.maxDepth - SPATIAL_SURFACE - 0.04) / (2.0 * SPATIAL_BODY_REACH * length), 0.0, 1.0)));
     let bankAim = clamp(atan2(drive.yawRate * speed, 1.35), -SPATIAL_MAX_ROLL, SPATIAL_MAX_ROLL);
-    let surface = mix(SPATIAL_SURFACE, ${BREAD_SURFACE_DEPTH}, drive.surfaceBite);
+    let surface = mix(SPATIAL_SURFACE, ${BREAD_SURFACE_DEPTH}, bite);
     let targetDepth = clamp(drive.targetDepth, surface, drive.maxDepth);
     let finEfficiency = 0.82 + 0.18 * cos(drive.finFeather);
 
     for (var substep = 0; substep < 2; substep++) {
       let error = targetDepth - root.depth;
+      if (diving && error > 0.03) { root.downSpeed = max(0.0, root.downSpeed); }
       let recovery = select(drive.alignment, 1.0, root.depth > drive.maxDepth);
-      let desiredDown = clamp(error / max(drive.distance, 0.48), -0.42 - 0.23 * drive.surfaceBite, 0.42) * speed * recovery;
+      let desiredDown = clamp(error / max(drive.distance, 0.48), -0.42 - 0.23 * bite, 0.42) * speed * recovery;
       let flightPitch = atan2(-desiredDown, max(0.08, speed));
-      let pitchAim = clamp(flightPitch + (root.downSpeed - desiredDown) * 1.7, -pitchLimit, pitchLimit);
+      let pitchAim = select(clamp(flightPitch + (root.downSpeed - desiredDown) * 1.7, -pitchLimit, pitchLimit),
+        -pitchLimit * clamp(error / 0.27, 0.0, 1.0), diving);
       let elevator = gain * clamp((pitchAim - root.pitch) * 4.6 - root.pitchRate * 0.85, -0.65, 0.65);
       let aileron = gain * clamp((bankAim - root.roll) * 3.8 - root.rollRate * 0.8, -0.60, 0.60);
       let finLift = 7.0 * finFlow * elevator * finEfficiency;
@@ -163,6 +172,7 @@ export const SPATIAL_SWIM_WGSL = /* wgsl */ `
       let pitchTorque = finLift * length * 0.26;
       let rollTorque = differentialLift * length * 0.18;
       root.pitchRate += (pitchTorque / pitchInertia - ((1.5 + speed) * root.pitchRate + 0.55 * root.pitch) * water) * step;
+      if (diving) { root.pitchRate += ((pitchAim - root.pitch) * 58.0 - root.pitchRate * 9.0) * step; }
       root.rollRate += (rollTorque / rollInertia - ((1.7 + speed) * root.rollRate + 0.8 * root.roll) * water) * step;
       root.pitch = clamp(root.pitch + root.pitchRate * step, -pitchLimit, pitchLimit);
       root.roll = clamp(root.roll + root.rollRate * step, -SPATIAL_MAX_ROLL, SPATIAL_MAX_ROLL);
@@ -177,15 +187,18 @@ export const SPATIAL_SWIM_WGSL = /* wgsl */ `
       let pressure = (topPressure - bottomPressure) * 13.0;
       let activeContact = select(0.0, 3.4, topPressure > 0.0 || bottomPressure > 0.0);
       let drag = ((0.4 + 0.8 * speed + 2.1 * abs(root.downSpeed)) * water + activeContact) * root.downSpeed;
-      let rise = drive.surfaceBite * clamp(-error * 5.2 + root.downSpeed * 2.3, 0.0, 3.4);
-      root.downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * cos(root.roll) - rise) * step;
+      let rise = bite * clamp(-error * 5.2 + root.downSpeed * 2.3, 0.0, 3.4);
+      let diveDrive = select(0.0, clamp(error * 15.0 - root.downSpeed * 5.3, -4.0, 6.4), diving);
+      root.downSpeed += (pressure - drag - thrustUp - (bodyLift + finLift) * cos(root.roll) - rise + diveDrive) * step;
       let next = root.depth + root.downSpeed * step;
-      let upperLimit = select(top, root.depth, drive.surfaceBite == 0.0 && root.depth < SPATIAL_SURFACE);
+      let untilSubmerged = select(top, root.depth, bite == 0.0 && root.depth < SPATIAL_SURFACE);
+      let upperLimit = select(untilSubmerged, min(root.depth, top), diving);
+      let lowerLimit = select(bottom, min(bottom, targetDepth), diving);
       if (next < upperLimit) {
         root.depth = upperLimit;
         root.downSpeed = max(0.0, root.downSpeed);
-      } else if (next > bottom && root.depth <= bottom) {
-        root.depth = bottom;
+      } else if (next > lowerLimit && root.depth <= lowerLimit) {
+        root.depth = lowerLimit;
         root.downSpeed = min(0.0, root.downSpeed);
       } else { root.depth = next; }
     }

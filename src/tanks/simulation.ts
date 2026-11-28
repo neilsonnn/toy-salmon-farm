@@ -609,13 +609,16 @@ export class FishSchool extends SchoolClock {
     let curvatureRequest = this.headCommand[i]
       + (wallTurn + avoid * 0.32 + disturbanceTurn) / Math.max(0.35, this.speed[i])
     const bread = this.breadTargets.get(i)
-    if (bread) {
+    if (bread && bread.returnDepth === undefined) {
       const dx = bread.x - this.x[i], dz = bread.z - this.z[i]
       const aim = angleDelta(Math.atan2(dz, dx), heading)
       const distance = Math.hypot(dx, dz)
       curvatureRequest = (3.2 * aim + wallTurn + avoid * 0.22) / Math.max(0.25, this.speed[i])
       speedCap = clamp(0.26 + distance * 1.42, 0.26, 1.23) * (0.64 + 0.36 * Math.max(0, Math.cos(aim)))
       brake *= 0.38
+    } else if (bread) {
+      const drop = Math.max(0, bread.returnDepth - this.depth[i])
+      speedCap = Math.max(speedCap, 0.95 * clamp(drop / 0.36, 0, 1))
     }
     curvatureRequest = clamp(curvatureRequest, -MAX_BODY_CURVATURE / bodyLength, MAX_BODY_CURVATURE / bodyLength)
     curvatureRequest = this.anticipateWall(i, curvatureRequest)
@@ -699,7 +702,7 @@ export class FishSchool extends SchoolClock {
     command.power = clamp(Math.max(0, speedError) * 0.9 + this.alarm[i] * 0.5 + (bread ? 0.24 : 0), 0, 1)
     command.brake = clamp(this.brake[i] + Math.max(0, -speedError) + Math.max(0, -forwardVelocity / bodyLength) * 0.5, 0, 1.5)
     const lane = this.tripToken[i] >= 0 ? this.tripGoalLane[i] : this.settledLane[i]
-    const targetDepth = bread ? BREAD_SURFACE_DEPTH : FISH_DEPTH.surfaceClearance + lane * (this.maxDepth - FISH_DEPTH.surfaceClearance)
+    const targetDepth = bread ? bread.returnDepth ?? BREAD_SURFACE_DEPTH : FISH_DEPTH.surfaceClearance + lane * (this.maxDepth - FISH_DEPTH.surfaceClearance)
       + this.verticalRequest[i] - this.feeding[i] * 0.42
     const depth = Number.isFinite(this.bodyDepth[i]) ? this.bodyDepth[i] : this.depth[i]
     const bounds = this.bounds[this.penIndex[i]]
@@ -713,7 +716,7 @@ export class FishSchool extends SchoolClock {
     }, {
       targetDepth, maxDepth: this.maxDepth, distance: bread ? 0.48 : this.tripDistance[i] || 0.65,
       alignment: bread ? 1 : this.tripToken[i] >= 0 ? this.tripAlignment[i] : 1,
-      surfaceBite: bread ? 1 : 0,
+      feedingManeuver: bread ? bread.returnDepth === undefined ? 1 : -1 : 0,
       priorCourseRate: this.turn[i],
     }, dt, bounds, this.realtime ? this.speedRequest[i] : undefined)
     this.bodyDepth[i] = spatial.depth

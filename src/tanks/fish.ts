@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Color, DataTexture, DynamicDrawUsage, Float32BufferAttribute, FloatType, GLSL3, NearestFilter, RGBAFormat,
-  Camera, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry,
+  Camera, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Mesh, MeshLambertMaterial, PlaneGeometry,
   Ray, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -106,8 +106,6 @@ export function createFishGeometry(rings = 28, sides = 14) {
       const y = axis.y * height
       positions.push(x, y, axis.z * width)
       color.copy(flank).lerp(y > 0 ? dorsal : belly, Math.abs(y) / (height + 0.001) * (y > 0 ? 0.62 : 0.7))
-      const scales = 1 + Math.sin(t * 195 + s % 2 * 2) * 0.055 + Math.sin(s * 19.3 + t * 73) * 0.025
-      color.multiplyScalar(scales)
       if (Math.abs(axis.y - 0.05) < 0.19 && t > 0.17 && t < 0.86) color.multiplyScalar(0.77)
       colors.push(color.r, color.g, color.b)
       return index
@@ -278,10 +276,7 @@ const GPU_FISH_SHADER = /* glsl */ `
 
 function fishMaterial(poseTexture: { value: Texture }, poseColumns: number, gpu?: GpuFishUniforms, hasRoll = false) {
   const hasPitch = gpu?.uSchoolOrientation !== undefined
-  const material = new MeshStandardMaterial({
-    name: 'TanksFish',
-    color: '#e6e6e6', vertexColors: true, roughness: 0.39, metalness: 0.18, envMapIntensity: 0.8,
-  })
+  const material = new MeshLambertMaterial({ name: 'TanksFish', color: '#e6e6e6', vertexColors: true })
   material.onBeforeCompile = shader => {
     shader.uniforms.uFoidPose = poseTexture
     shader.uniforms.uFoidPoseColumns = { value: poseColumns }
@@ -337,7 +332,7 @@ function fishMaterial(poseTexture: { value: Texture }, poseColumns: number, gpu?
         ` : ''}
       `)
   }
-  material.customProgramCacheKey = () => gpu ? `tanks-gpu-fish-pose-v7-${hasPitch}-${hasRoll}` : 'tanks-cpu-fish-pose-v7'
+  material.customProgramCacheKey = () => gpu ? `tanks-gpu-fish-matte-${hasPitch}-${hasRoll}` : 'tanks-cpu-fish-matte'
   return material
 }
 

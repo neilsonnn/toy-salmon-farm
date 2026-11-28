@@ -18,7 +18,7 @@ import { createFishMesh, createGpuFishMesh } from './fish'
 import { GpuFishSchool } from './gpuSchool'
 import { clampMaxDepth, FISH_DEPTH } from './depth'
 import type { FishTraits } from './fishTraits'
-import { FishSchool, MAIN_TANK_FISH_COUNT, SchoolClock, seededRandom } from './simulation'
+import { FishSchool, MAIN_TANK_FISH_COUNT, PENS, SchoolClock, seededRandom } from './simulation'
 import { createWater, fallbackSkyPixels, MAX_WAVE_HEIGHT } from './water'
 import { FishPhysicsRunner } from './physicsRunner'
 import { shaderCompilationError, TanksSceneError, toTanksSceneError } from './errors'
@@ -128,7 +128,6 @@ export class TanksScene {
   private ready = false
   private paused: boolean
   private pointerDown: { id: number; x: number; y: number; time: number } | null = null
-  private lastWaterPoint: { x: number; z: number } | null = null
 
   static async create(host: HTMLElement, callbacks: SceneCallbacks, paused: boolean, signal: AbortSignal,
     fishTraits?: Readonly<FishTraits>, maxDepth?: number) {
@@ -407,8 +406,10 @@ export class TanksScene {
   }
   resetView() { this.gestures.reset(); this.controls.reset(); this.dirty = true }
   feed() {
-    const point = this.lastWaterPoint ?? { x: 0.4, z: 1.5 }
-    this.feeding.start(point.x, point.z, this.school.time)
+    const pen = PENS[0], margin = 0.65
+    const x = pen.x + (Math.random() * 2 - 1) * (pen.halfWidth - margin)
+    const z = pen.z + (Math.random() * 2 - 1) * (pen.halfLength - margin)
+    this.feeding.start(x, z, this.school.time)
     this.dirty = true
   }
 
@@ -600,7 +601,6 @@ export class TanksScene {
     this.raycaster.setFromCamera(this.pointer, this.camera)
     if (this.raycaster.ray.intersectPlane(this.waterPlane, this.hit)
       && this.disturb(this.hit.x, this.hit.z)) {
-      this.lastWaterPoint = { x: this.hit.x, z: this.hit.z }
       this.dirty = true
     }
   }

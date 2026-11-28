@@ -1,7 +1,8 @@
-export const MAX_BREAD_TARGETS = 12
+export const MAX_BREAD_TARGETS = 32
 export const BREAD_SURFACE_DEPTH = 0.018
 
-export interface BreadTarget { fish: number; x: number; z: number }
+export type BreadTarget = { fish: number; x: number; z: number; returnDepth?: undefined }
+  | { fish: number; returnDepth: number }
 export interface BreadFishPose { x: number; z: number; depth: number; heading: number }
 export type ReadBreadFishPose = (fish: number, pose: BreadFishPose) => boolean
 

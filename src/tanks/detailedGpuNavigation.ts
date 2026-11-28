@@ -98,7 +98,7 @@ struct Command {
   maxDepth: f32,
   alignment: f32,
   approachDistance: f32,
-  surfaceBite: f32,
+  feedingManeuver: f32,
 }
 
 struct GridLink {
@@ -483,10 +483,16 @@ fn navSense(@builtin(global_invocation_id) global: vec3u, @builtin(workgroup_id)
   }
 
   var surfaceBite = 0.0;
+  var returnDepth = -1.0;
   var steering = state.headCommand + (wallTurn + avoid * 0.32 + disturbanceTurn) / max(0.35, pose.speed);
   for (var k = 0u; k < settings.breadCount; k++) {
     let crumb = settings.bread[k];
     if (u32(crumb.z) != index) { continue; }
+    if (crumb.w >= 0.0) {
+      returnDepth = crumb.w;
+      speedCap = max(speedCap, 0.95 * clamp((returnDepth - pose.depth) / 0.36, 0.0, 1.0));
+      break;
+    }
     let offset = crumb.xy - pose.head;
     let aim = angleDelta(atan2(offset.y, offset.x), pose.heading);
     steering = (3.2 * aim + wallTurn + avoid * 0.22) / max(0.25, pose.speed);
@@ -495,6 +501,8 @@ fn navSense(@builtin(global_invocation_id) global: vec3u, @builtin(workgroup_id)
     surfaceBite = 1.0;
     break;
   }
+  let diving = returnDepth >= 0.0;
+  let motorAssist = select(surfaceBite, 1.0, diving);
   let curvatureLimit = MAX_BODY_CURVATURE / bodyLength;
   let requested = clamp(steering, -curvatureLimit, curvatureLimit);
   let nextCurvature = clamp(anticipateWall(pose, pen, state.curvature, requested, bodyLength), -curvatureLimit, curvatureLimit);
@@ -517,24 +525,24 @@ fn navSense(@builtin(global_invocation_id) global: vec3u, @builtin(workgroup_id)
   let requestedPace = speedRequest / bodyLength;
   let drive = clamp(0.34 + requestedPace * 0.78 + speedError * 1.4 + alarm * 0.22, 0.14, 1.35);
   let restartEffort = select(0.0, 0.4 + max(0.0, speedError) * 0.8, forwardVelocity < MIN_SWIM_SPEED);
-  let desiredEffort = max((0.1 + max(kick, surfaceBite * 0.58) * 0.96) * drive, restartEffort) * (1.0 - brake * 0.5) * state.motorGain;
+  let desiredEffort = max((0.1 + max(kick, motorAssist * 0.58) * 0.96) * drive, restartEffort) * (1.0 - brake * 0.5) * state.motorGain;
   state.effort += (desiredEffort - state.effort) * (1.0 - exp(-dt / 0.09));
   let desiredFrequency = clamp((0.7 + requestedPace * 2.3 + max(0.0, speedError) * 0.8 + alarm * 0.3)
     * pow(0.68 / pose.scale, 0.12), 0.7, 4.2);
   state.frequency += (desiredFrequency - state.frequency) * (1.0 - exp(-dt / 0.22));
   state.phase = (state.phase + dt * state.frequency * TAU) % TAU;
   let turn = clamp(state.curvature * max(0.0, forwardVelocity), -MAX_TURN_RATE, MAX_TURN_RATE);
-  let power = clamp(max(0.0, speedError) * 0.9 + alarm * 0.5 + surfaceBite * 0.24, 0.0, 1.0);
+  let power = clamp(max(0.0, speedError) * 0.9 + alarm * 0.5 + motorAssist * 0.24, 0.0, 1.0);
   let brakeCommand = clamp(brake + max(0.0, -speedError) + max(0.0, -forwardVelocity / bodyLength) * 0.5, 0.0, 1.5);
   let lane = select(state.settledLane, state.tripGoalLane, traveling);
-  let desiredDepth = mix(surface + lane * column + verticalRequest - feeding * 0.42, ${BREAD_SURFACE_DEPTH}, surfaceBite);
+  let desiredDepth = select(mix(surface + lane * column + verticalRequest - feeding * 0.42, ${BREAD_SURFACE_DEPTH}, surfaceBite), returnDepth, diving);
   let tripDistance = length(tripOffset);
   let alignment = select(1.0, max(0.0, dot(direction(course), tripOffset) / max(tripDistance, 0.001)), traveling);
   let approachDistance = select(0.65, max(0.48, tripDistance - 0.32), traveling);
   navigation[index] = state;
   commands[index] = Command(turn, state.effort, state.frequency, state.phase, state.motorGain,
     power, brakeCommand, desiredDepth, nextFlow, 1.0, 1.0, settings.maxDepth,
-    mix(alignment, 1.0, surfaceBite), mix(approachDistance, 0.48, surfaceBite), surfaceBite);
+    mix(alignment, 1.0, motorAssist), mix(approachDistance, 0.48, motorAssist), select(surfaceBite, -1.0, diving));
 }
 `
 
@@ -648,8 +656,9 @@ export async function createDetailedGpuNavigation(device: GPUDevice, school: Fis
           scalars.set([x, z, age, kind === 'food' ? strength : -strength], 8 + k * 4)
         }
         for (let k = 0; k < integers[3]; k++) {
-          const { x, z, fish } = breadTargets[k]
-          scalars.set([x, z, fish, 0], breadOffset + k * 4)
+          const bread = breadTargets[k]
+          const packed = bread.returnDepth === undefined ? [bread.x, bread.z, bread.fish, -1] : [0, 0, bread.fish, bread.returnDepth]
+          scalars.set(packed, breadOffset + k * 4)
         }
         device.queue.writeBuffer(uniforms, offset, params)
         const pass = encoder.beginComputePass({ label: 'Schooling spatial search and control' })

@@ -183,21 +183,28 @@ const fragmentShader = `
     requestedTurn += wallTurn + clamp(crowdTurn, -0.8, 0.8);
 
     float strikeSpeed = 0.0;
+    float returnDepth = -1.0;
     for (int i = 0; i < uBreadCount; i++) {
       vec4 target = uBread[i];
       if (int(target.z) != id) continue;
+      if (target.w >= 0.0) {
+        returnDepth = clamp(target.w, SURFACE, uMaxDepth);
+        break;
+      }
       vec2 offset = target.xy - position.xy;
       float aim = wrapAngle(atan(offset.y, offset.x) - position.w);
       requestedTurn = 3.2 * aim + wallTurn + clamp(crowdTurn * 0.25, -0.2, 0.2);
       strikeSpeed = clamp(0.26 + length(offset) * 1.42, 0.26, 1.23) * (0.64 + 0.36 * max(0.0, cos(aim)));
       break;
     }
+    bool diving = returnDepth >= 0.0;
 
     float turn = mix(motion.z, clamp(requestedTurn, -2.8, 2.8), min(1.0, uDt * 8.0));
     float heading = wrapAngle(position.w + turn * uDt);
     float desiredSpeed = traits.w * (0.76 + 0.19 * roam + alarm * 0.25) * personality.x;
     desiredSpeed *= (1.0 - braking * 0.36) * uPaceForLoad;
     if (strikeSpeed > 0.0) desiredSpeed = strikeSpeed;
+    if (diving) desiredSpeed = max(desiredSpeed, 0.95 * clamp((returnDepth - position.z) / 0.36, 0.0, 1.0));
     float speed = mix(motion.x, max(0.15, desiredSpeed), min(1.0, uDt * 3.5));
     vec2 proposed = local + direction(position.w + turn * uDt * 0.5) * speed * uDt;
     // Position is the head. Allow for the trailing body, tail stroke and fins.
@@ -221,9 +228,15 @@ const fragmentShader = `
       depth = max(${BREAD_SURFACE_DEPTH}, position.z - uDt * clamp((position.z - ${BREAD_SURFACE_DEPTH}) * 2.6, 0.16, 1.02));
     }
     float targetPitch = atan(position.z - depth, max(planarSpeed, ${FISH_PITCH.minSpeed}) * max(uDt, 0.000001));
-    float pitch = mix(auxiliary.x, clamp(targetPitch, -${FISH_PITCH.max}, ${FISH_PITCH.max}),
-      min(1.0, uDt * ${FISH_PITCH.response.toFixed(1)}));
-    float divingLimit = clamp((depth - ${FISH_PITCH.surfaceMargin}) / bodyLength, 0.0, ${FISH_PITCH.max});
+    if (diving) {
+      float drop = returnDepth - position.z;
+      depth = position.z + uDt * clamp(drop * 5.4, -0.7, 1.30);
+      targetPitch = -0.76 * clamp(drop / 0.28, 0.0, 1.0);
+    }
+    float pitchLimit = diving ? 0.76 : ${FISH_PITCH.max};
+    float pitch = mix(auxiliary.x, clamp(targetPitch, -pitchLimit, pitchLimit), min(1.0, uDt * (diving ? 14.0 : ${FISH_PITCH.response.toFixed(1)})));
+    float divingLimit = diving ? asin(clamp((depth - ${BREAD_SURFACE_DEPTH}) / bodyLength, 0.0, 1.0))
+      : clamp((depth - ${FISH_PITCH.surfaceMargin}) / bodyLength, 0.0, ${FISH_PITCH.max});
     auxiliary.x = max(-divingLimit, pitch);
     float frequency = clamp(0.7 + 2.3 * speed / bodyLength, 0.7, 4.2);
     float phase = mod(motion.y + uDt * frequency * TAU, TAU);
@@ -416,8 +429,9 @@ export class GpuFishSchool {
     uniforms.uDisturbanceCount.value = count
     const breadCount = Math.min(breadTargets.length, MAX_BREAD_TARGETS)
     for (let i = 0; i < breadCount; i++) {
-      const { x, z, fish } = breadTargets[i]
-      this.bread[i].set(x, z, fish, 0)
+      const bread = breadTargets[i]
+      if (bread.returnDepth === undefined) this.bread[i].set(bread.x, bread.z, bread.fish, -1)
+      else this.bread[i].set(0, 0, bread.fish, bread.returnDepth)
     }
     uniforms.uBreadCount.value = breadCount
 
