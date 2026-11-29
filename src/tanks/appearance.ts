@@ -3,10 +3,10 @@ import { MURKINESS } from './optics'
 export const TONE_MAPPING_MODES = ['ACES', 'AgX', 'Neutral', 'Linear'] as const
 type ToneMappingMode = typeof TONE_MAPPING_MODES[number]
 
-export const TONE_DEFAULTS = { toneMapping: 'ACES' as ToneMappingMode, sunPower: 1.95, exposure: 1.27, contrast: 1.12, blackCrush: 0, saturation: 1 }
+export const TONE_DEFAULTS = { toneMapping: 'ACES' as ToneMappingMode, sunPower: 1.15, exposure: 1.27, contrast: 1.12, blackCrush: 0, saturation: 1 }
 export const WATER_DEFAULTS = {
-  solidSky: false, solidSkyColor: '#ffffff', solidSkyExposure: 4,
-  skyReflection: 2.25, skyBrightness: 1, reflections: 1.05, waveHeight: 0.8, waveSpeed: 0.8,
+  solidSky: true, solidSkyColor: '#d6e6ff', solidSkyExposure: 1.75,
+  skyReflection: 1.9, skyBrightness: 1, reflections: 1.05, waveHeight: 0.8, waveSpeed: 0.8,
   fineRippleStrength: 0.15, fineRippleSize: 1.45, murk: Number(MURKINESS.default), waterTint: '#111d17',
 }
 export const DEFAULT_APPEARANCE = { ...TONE_DEFAULTS, ...WATER_DEFAULTS }

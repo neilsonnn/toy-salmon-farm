@@ -302,8 +302,8 @@ export const WATER_FRAGMENT = /* glsl */ `
     vec3 color = mix(transmitted, reflected * 0.8, min(1.0, (fresnel + 0.084 * contactRim) * uReflectionStrength));
     // Broad, restrained overcast glints, with no hard tropical sun disc.
     vec3 lightDirection = normalize(vec3(-0.4, 0.9, -0.35));
-    float glint = pow(max(dot(reflect(-lightDirection, detailNormal), viewDirection), 0.0), 160.0);
-    color += vec3(0.63, 0.65, 0.57) * glint * 0.19;
+    float glint = pow(max(dot(reflect(-lightDirection, detailNormal), viewDirection), 0.0), 160.0) * skyVisible;
+    color += vec3(0.63, 0.65, 0.57) * glint * 0.19 * min(1.0, uReflectionStrength);
     color += vec3(0.48, 0.54, 0.50) * contactRim * (0.014 + 0.094 * glint) * min(1.0, uReflectionStrength);
     // Floating flecks follow the horizontal part of the same waves that lift the surface.
     vec2 surfaceOrbit = uWaveHeight * (
