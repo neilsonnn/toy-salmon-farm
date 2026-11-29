@@ -406,9 +406,11 @@ export class TanksScene {
   }
   resetView() { this.gestures.reset(); this.controls.reset(); this.dirty = true }
   feed() {
-    const pen = PENS[0], margin = 0.65
-    const x = pen.x + (Math.random() * 2 - 1) * (pen.halfWidth - margin)
-    const z = pen.z + (Math.random() * 2 - 1) * (pen.halfLength - margin)
+    const pen = PENS[0]
+    const angle = Math.random() * Math.PI * 2
+    const radius = Math.sqrt(Math.random()) * Math.min(pen.halfWidth, pen.halfLength) * 0.45
+    const x = pen.x + Math.cos(angle) * radius
+    const z = pen.z + Math.sin(angle) * radius
     this.feeding.start(x, z, this.school.time)
     this.dirty = true
   }

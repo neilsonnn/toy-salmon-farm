@@ -16,6 +16,7 @@ it('clears the crumb target when a chase expires or a fish gets a bite', () => {
       return true
     }, () => {})
   feeding.start(0, 0, 0)
+  expect(feeding.mesh.count).toBe(16)
   feeding.update(0.15)
   expect(feeding.targets).toEqual([expect.objectContaining({ fish: 0, x: expect.any(Number) })])
 
@@ -33,7 +34,7 @@ it('clears the crumb target when a chase expires or a fish gets a bite', () => {
     expect.objectContaining({ fish: 0, returnDepth: 0.6 }),
     expect.objectContaining({ fish: 1, returnDepth: 0.5 }),
   ])
-  expect(feeding.mesh.count).toBe(17)
+  expect(feeding.mesh.count).toBe(15)
 })
 
 it('carries upward momentum through the bite before turning into a steep dive', () => {

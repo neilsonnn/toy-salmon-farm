@@ -4,7 +4,7 @@ import { FISH_DEPTH } from './depth'
 import { PENS, seededRandom, type Pen } from './simulation'
 import { sampleRenderedWaterHeight, type WaterWaveUniforms } from './water'
 
-const CRUMBS_PER_FEED = 18
+const CRUMBS_PER_FEED = 16
 const MAX_FEEDINGS = 8
 const LAND_TIME = 0.14
 const MAX_SPLASHES = 16
