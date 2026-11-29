@@ -113,22 +113,21 @@ export const WATER_FRAGMENT = /* glsl */ `
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
   }
-  vec4 surfaceGrit(vec2 p, vec2 fleckPoint) {
+  vec3 surfaceFlecks(vec2 p, vec2 fleckPoint) {
     float footprint = max(length(dFdx(p)), length(dFdy(p)));
     float coarse = noise(p * 1.6);
     float detail = mix(noise(p * 8.1), 0.5, smoothstep(0.035, 0.14, footprint));
     float patches = coarse * 0.72 + detail * 0.28;
     float gritDensity = smoothstep(0.38, 0.73, patches);
-    float film = 0.10 * smoothstep(0.49, 0.76, patches) * (1.0 - smoothstep(0.18, 0.55, footprint));
     vec2 grid = fleckPoint * 105.0;
     float pixelWidth = max(length(dFdx(grid)), length(dFdy(grid)));
-    if (pixelWidth >= 1.45) return vec4(0.0, 0.0, 0.0, film);
+    if (pixelWidth >= 1.45) return vec3(0.0);
 
     vec2 cell = floor(grid);
     vec3 seed = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
     seed += dot(seed, seed.yxz + 33.33);
     seed = fract((seed.xxy + seed.yzz) * seed.zyx);
-    if (seed.z > mix(0.045, 0.155, gritDensity)) return vec4(0.0, 0.0, 0.0, film);
+    if (seed.z > mix(0.045, 0.155, gritDensity)) return vec3(0.0);
 
     vec2 offset = fract(grid) - (0.34 + 0.32 * seed.xy);
     vec2 axis = normalize(vec2(seed.x - 0.5, seed.y + 0.05));
@@ -141,7 +140,7 @@ export const WATER_FRAGMENT = /* glsl */ `
     // Preserve the grain's small area as it approaches the size of a pixel.
     coverage *= (radius * radius) / (outer * outer) * (1.0 - smoothstep(0.65, 1.45, pixelWidth));
     vec3 gritColor = mix(vec3(-0.105, -0.100, -0.074), vec3(0.128, 0.100, 0.059), seed.y);
-    return vec4(gritColor * coverage, film);
+    return gritColor * coverage;
   }
   float linearDepth(float depth) { return uNear * uFar / (uFar - depth * (uFar - uNear)); }
   vec2 surfaceGradient(float height, vec2 dx, vec2 dy) {
@@ -312,9 +311,7 @@ export const WATER_FRAGMENT = /* glsl */ `
     );
     vec2 surfaceSample = vWorld.xz + surfaceOrbit + uWaveTime * vec2(0.006, -0.003);
     vec2 fleckSample = surfaceSample + surfaceOrbit * 0.7 - fleckDisplacement;
-    vec4 grit = surfaceGrit(surfaceSample, fleckSample);
-    color = mix(color, color * 0.66 + vec3(0.054, 0.057, 0.031), grit.a);
-    gl_FragColor = vec4(max(vec3(0.0), color + grit.rgb), 1.0);
+    gl_FragColor = vec4(max(vec3(0.0), color + surfaceFlecks(surfaceSample, fleckSample)), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

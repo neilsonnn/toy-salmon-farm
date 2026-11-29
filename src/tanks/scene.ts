@@ -245,7 +245,7 @@ export class TanksScene {
     }, this.water.addSplash)
     this.scene.add(this.water.mesh, this.underwater, this.feeding.mesh, this.feeding.spray)
     this.underwater.add(this.fish.mesh)
-    this.camera.position.set(1.88, 6.25, 5.25)
+    this.camera.position.set(1.25, 4.08, 3.62)
     this.camera.layers.enable(DECK_TOP_LAYER)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.mouseButtons.RIGHT = MOUSE.ROTATE
