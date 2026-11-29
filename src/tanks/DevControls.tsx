@@ -11,7 +11,7 @@ import {
   type RenderQuality,
 } from './renderQuality'
 import {
-  PREVIOUS_STROKE_BALANCE, saveStrokeBalance, STROKE_AMPLITUDE_LIMITS, STROKE_BALANCE, STROKE_BALANCE_LIMITS,
+  saveStrokeBalance, STROKE_AMPLITUDE_LIMITS, STROKE_BALANCE, STROKE_BALANCE_LIMITS,
   SWIM_RESISTANCE_LIMITS, type StrokeBalance,
 } from './strokeBalance'
 import { saveSwimPersonality, SWIM_PERSONALITY, type SwimPersonality } from './swimPersonality'
@@ -35,7 +35,7 @@ const strokeControls = [
 type RangeEnd = 'min' | 'max'
 
 function AppearanceSliders({ sliders, appearance, disabled, onChange }: {
-  sliders: typeof TONE_SLIDERS | typeof WATER_SLIDERS
+  sliders: readonly (typeof TONE_SLIDERS[number] | typeof WATER_SLIDERS[number])[]
   appearance: Readonly<SceneAppearance>
   disabled: boolean
   onChange: (changes: Partial<SceneAppearance>) => void
@@ -122,6 +122,7 @@ export default function DevControls({
   fishTraits, onFishTraitsChange, fallbackEnvironment,
 }: Props) {
   const [status, setStatus] = useState('')
+  const [copyStatus, setCopyStatus] = useState('')
   const [recording, setRecording] = useState(false)
   const [open, setOpen] = useState(false)
   const [performanceSummary, setPerformanceSummary] = useState('')
@@ -163,6 +164,15 @@ export default function DevControls({
     const settings = scene.getStrokeBalance()
     setStrokeBalance(settings)
     saveStrokeBalance(settings)
+  }
+  const copySettings = async () => {
+    const values = { appearance, swimPersonality, strokeBalance, fishTraits, maxDepth, renderQuality, simulationRate }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(values, null, 2))
+      setCopyStatus('Settings copied.')
+    } catch {
+      setCopyStatus('Couldn’t copy settings. Check your browser’s clipboard permissions.')
+    }
   }
   useEffect(() => {
     const scene = sceneRef.current
@@ -217,10 +227,21 @@ export default function DevControls({
       <div className="tanks-debug-buttons">
         <button type="button" aria-pressed={paused} onClick={() => setPaused(!paused)}>{paused ? 'Resume' : 'Pause'}</button>
         <button type="button" onClick={() => sceneRef.current?.resetView()}>Reset view</button>
+        <button type="button" onClick={copySettings}>Copy settings</button>
       </div>
+      <p role="status">{copyStatus}</p>
       <fieldset className="tanks-debug-group" disabled={recording}>
         <legend>Water</legend>
-        <AppearanceSliders sliders={WATER_SLIDERS} appearance={appearance} disabled={recording} onChange={applyAppearance} />
+        <label>
+          Solid sky
+          <input type="checkbox" checked={appearance.solidSky} onChange={event => applyAppearance({ solidSky: event.currentTarget.checked })} />
+        </label>
+        {appearance.solidSky && <label>
+          Solid sky color
+          <input type="color" value={appearance.solidSkyColor} onChange={event => applyAppearance({ solidSkyColor: event.currentTarget.value })} />
+        </label>}
+        <AppearanceSliders sliders={WATER_SLIDERS.filter(({ key }) => appearance.solidSky || key !== 'solidSkyExposure')}
+          appearance={appearance} disabled={recording} onChange={applyAppearance} />
         <label htmlFor="appearance-waterTint">
           Water tint
           <input id="appearance-waterTint" type="color" value={appearance.waterTint}
@@ -275,7 +296,6 @@ export default function DevControls({
           )
         })}
         <div className="tanks-debug-buttons">
-          <button type="button" disabled={recording} onClick={() => applyStrokeBalance(PREVIOUS_STROKE_BALANCE)}>Set all to 100%</button>
           <button type="button" disabled={recording} onClick={() => applyStrokeBalance(STROKE_BALANCE)}>Reset stroke balance</button>
         </div>
       </fieldset>

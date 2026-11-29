@@ -1,4 +1,4 @@
-import { FISH_DEPTH } from './depth'
+import { FISH_DEPTH, SWIM_DEPTH_REFERENCE } from './depth'
 
 export interface SwimPersonality {
   bursts: number
@@ -8,10 +8,10 @@ export interface SwimPersonality {
 }
 
 export const SWIM_PERSONALITY: Readonly<SwimPersonality> = {
-  bursts: 0.55,
-  restlessness: 0.45,
-  turns: 0.25,
-  crossings: 0.25,
+  bursts: 0.65,
+  restlessness: 0.65,
+  turns: 0,
+  crossings: 0.30,
 }
 const SWIM_PERSONALITY_KEY = 'salmon-farm.swimming-behavior'
 const SWIM_PERSONALITY_PARAMS = ['bursts', 'restlessness', 'turns', 'crossings'] as const
@@ -108,7 +108,7 @@ export function sampleSwimTrip(individuality: number, time: number, settings: Re
   const clock = time / (12 + 10 * fract(individuality * 25.17)) + fract(individuality * 61.43 + 0.19)
   const event = Math.floor(clock), phase = fract(clock)
   const chance = fract(individuality * 39.73 + event * 0.618034 + 0.42)
-  const depthRoom = Math.sqrt(Math.min(1, (maxDepth - FISH_DEPTH.surfaceClearance) / (FISH_DEPTH.default - FISH_DEPTH.surfaceClearance)))
+  const depthRoom = Math.sqrt(Math.min(1, (maxDepth - FISH_DEPTH.surfaceClearance) / (SWIM_DEPTH_REFERENCE - FISH_DEPTH.surfaceClearance)))
   const restlessness = settings.restlessness * (0.55 + 0.45 * settings.restlessness) * depthRoom
   return chance < restlessness * 0.86 && phase > 0.12 && phase < 0.72 ? event * 2 + 1 : -1
 }
@@ -199,7 +199,7 @@ function personalityShader(wgsl: boolean) {
       ${value} event = floor(clock);
       ${value} phase = fract(clock);
       ${value} chance = fract(individuality * 39.73 + event * 0.618034 + 0.42);
-      ${value} depthRoom = sqrt(min(1.0, (maxDepth - ${FISH_DEPTH.surfaceClearance}) / ${FISH_DEPTH.default - FISH_DEPTH.surfaceClearance}));
+      ${value} depthRoom = sqrt(min(1.0, (maxDepth - ${FISH_DEPTH.surfaceClearance}) / ${SWIM_DEPTH_REFERENCE - FISH_DEPTH.surfaceClearance}));
       ${value} restlessness = settings.y * (0.55 + 0.45 * settings.y) * depthRoom;
       if (chance < restlessness * 0.86 && phase > 0.12 && phase < 0.72) { return event * 2.0 + 1.0; }
       return -1.0;

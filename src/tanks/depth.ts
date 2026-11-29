@@ -1,4 +1,5 @@
-export const FISH_DEPTH = { surfaceClearance: 0.18, min: 0.5, default: 1.5, max: 2.7 } as const
+export const FISH_DEPTH = { surfaceClearance: 0.18, min: 0.5, default: 1.6, max: 2.7 } as const
+export const SWIM_DEPTH_REFERENCE = 1.5
 export const FISH_PITCH = { max: 0.42, minSpeed: 0.12, response: 7.0, surfaceMargin: 0.10 } as const
 const STORAGE_KEY = 'salmon-farm.max-depth'
 

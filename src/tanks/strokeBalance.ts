@@ -6,8 +6,7 @@ export interface StrokeBalance {
   tailDrive: number
 }
 
-export const PREVIOUS_STROKE_BALANCE: Readonly<StrokeBalance> = { amplitude: 1, resistance: 1, headSway: 1, bodyFlex: 1, tailDrive: 1 }
-export const STROKE_BALANCE: Readonly<StrokeBalance> = { ...PREVIOUS_STROKE_BALANCE, headSway: 0.65, bodyFlex: 0.78, tailDrive: 1.14 }
+export const STROKE_BALANCE: Readonly<StrokeBalance> = { amplitude: 1, resistance: 1, headSway: 1, bodyFlex: 1, tailDrive: 1 }
 export const STROKE_BALANCE_LIMITS = { min: 0.25, max: 1.65, step: 0.01 } as const
 export const STROKE_AMPLITUDE_LIMITS = { min: 0.65, max: 1.35, step: 0.01 } as const
 export const SWIM_RESISTANCE_LIMITS = { min: 0.60, max: 1.65, step: 0.01 } as const

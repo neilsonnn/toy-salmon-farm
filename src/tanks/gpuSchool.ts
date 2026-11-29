@@ -230,11 +230,13 @@ const fragmentShader = `
     float targetPitch = atan(position.z - depth, max(planarSpeed, ${FISH_PITCH.minSpeed}) * max(uDt, 0.000001));
     if (diving) {
       float drop = returnDepth - position.z;
-      depth = position.z + uDt * clamp(drop * 5.4, -0.7, 1.30);
-      targetPitch = -0.76 * clamp(drop / 0.28, 0.0, 1.0);
+      float downSpeed = mix(travel.w, clamp(drop * 5.4, -0.7, 1.30), 1.0 - exp(-uDt * 10.0));
+      depth = clamp(position.z + uDt * downSpeed, min(position.z, ${BREAD_SURFACE_DEPTH}), max(position.z, uMaxDepth));
+      targetPitch = -0.76 * smoothstep(0.0, 0.28, drop);
     }
+    travel.w = (depth - position.z) / max(uDt, 0.000001);
     float pitchLimit = diving ? 0.76 : ${FISH_PITCH.max};
-    float pitch = mix(auxiliary.x, clamp(targetPitch, -pitchLimit, pitchLimit), min(1.0, uDt * (diving ? 14.0 : ${FISH_PITCH.response.toFixed(1)})));
+    float pitch = mix(auxiliary.x, clamp(targetPitch, -pitchLimit, pitchLimit), min(1.0, uDt * (diving ? 10.0 : ${FISH_PITCH.response.toFixed(1)})));
     float divingLimit = diving ? asin(clamp((depth - ${BREAD_SURFACE_DEPTH}) / bodyLength, 0.0, 1.0))
       : clamp((depth - ${FISH_PITCH.surfaceMargin}) / bodyLength, 0.0, ${FISH_PITCH.max});
     auxiliary.x = max(-divingLimit, pitch);
@@ -445,16 +447,13 @@ export class GpuFishSchool {
     const previousTarget = renderer.getRenderTarget()
     const face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel()
     const autoClear = renderer.autoClear
-    const shadows = renderer.shadowMap.enabled
     try {
       renderer.autoClear = false
-      renderer.shadowMap.enabled = false
       renderer.setRenderTarget(this.targets[targetIndex])
       renderer.render(this.compute, this.camera)
     } finally {
       renderer.setRenderTarget(previousTarget, face, level)
       renderer.autoClear = autoClear
-      renderer.shadowMap.enabled = shadows
     }
   }
 

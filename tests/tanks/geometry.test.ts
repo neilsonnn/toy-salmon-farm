@@ -90,7 +90,7 @@ describe('Procedural Tanks geometry', () => {
 
   it('preserves individual floating assemblies while batching their fixed fittings', () => {
     const { group, docks } = createDocks({ map: null, normalMap: null, roughnessMap: null })
-    expect(docks).toHaveLength(53)
+    expect(docks).toHaveLength(55)
     const geometries = new Set<BufferGeometry>(), materials = new Set<Material>()
     for (const dock of docks) {
       expect(dock.group.parent).toBe(group)

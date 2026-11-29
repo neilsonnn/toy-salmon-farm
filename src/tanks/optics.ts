@@ -1,5 +1,5 @@
 /** Shared by the water shader, controls, and nonvisual visibility checks. */
-export const MURKINESS = { default: 1.85, min: 0.35, max: 3.2 } as const
+export const MURKINESS = { default: 1.52, min: 0.35, max: 3.2 } as const
 export const WATER_EXTINCTION = [2, 1.85, 1.8] as const
 export const SILT_DEPTH_GRADIENT = 0.9
 export const REFRACTION_STRENGTH = 0.012

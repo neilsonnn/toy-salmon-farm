@@ -28,9 +28,8 @@ describe('Foids schooling with physical swimmers', () => {
     expect(FISH_COUNT).toBe(1024)
     expect(PENS[0]).toMatchObject({ x: 0, z: 0, columns: 1, rows: 1, population: 576 })
     expect(PENS.filter(p => p.columns * p.rows === 2)).toHaveLength(5)
-    expect(PENS.filter(p => p.columns * p.rows === 3)).toEqual([
-      expect.objectContaining({ columns: 3, rows: 1, population: 80 }),
-    ])
+    const front = PENS.filter(p => p.z === TANK_LAYOUT.pitchZ && Math.abs(p.x) <= TANK_LAYOUT.pitchX)
+    expect(front.map(p => [p.columns, p.rows, p.population])).toEqual([[1, 1, 24], [1, 1, 32], [1, 1, 24]])
     expect(PENS.reduce((tiles, pen) => tiles + pen.columns * pen.rows, 0)).toBe(25)
     expect(TANK_LAYOUT.pitchX).toBe(TANK_LAYOUT.pitchZ)
     expect(TANK_LAYOUT.halfWidth * TANK_LAYOUT.halfLength / (2.65 * 3.55)).toBeLessThan(0.9)
@@ -38,7 +37,7 @@ describe('Foids schooling with physical swimmers', () => {
     expect(Math.min(...school.length)).toBeGreaterThanOrEqual(FISH_SIZE.min)
     expect(Math.max(...school.length)).toBeLessThanOrEqual(FISH_SIZE.max)
     expect(Math.min(...school.cruiseSpeed)).toBeGreaterThanOrEqual(CRUISE_SPEED.min)
-    expect(Math.min(...school.speed)).toBeGreaterThanOrEqual(MIN_SWIM_SPEED)
+    expect(Math.min(...school.speed)).toBeGreaterThanOrEqual(Math.fround(MIN_SWIM_SPEED))
     expect(metrics.sizeP90 / metrics.sizeP10).toBeGreaterThan(1.4)
     expect(metrics.sizeP90 / metrics.sizeP10).toBeLessThan(1.9)
     expect(metrics.radiusP90 - metrics.radiusP10).toBeGreaterThan(0.58)
@@ -64,7 +63,7 @@ describe('Foids schooling with physical swimmers', () => {
   it('sustains a moving mill for a minute without net crossings, backwards wriggling or broken bodies', async () => {
     // Exercise each pen shape for the full minute. The real-time test covers all pens at once.
     const detailedPens = [0, PENS.findIndex(pen => pen.columns === 2), PENS.findIndex(pen => pen.rows === 2),
-      PENS.findIndex(pen => pen.columns === 3)]
+      PENS.findIndex(pen => pen.x === 0 && pen.z === TANK_LAYOUT.pitchZ)]
     const mask = detailedPens.reduce((active, pen) => active | (1 << pen), 0)
     const school = new FishSchool(undefined, mask, { mainPopulation: 144 })
     const testedFish = Array.from(school.penIndex.keys()).filter(fish => detailedPens.includes(school.penIndex[fish]))
@@ -104,7 +103,9 @@ describe('Foids schooling with physical swimmers', () => {
           const z = school.z[i] + school.spines.offsetZ[i * SPINE_POINTS + k]
           if (Math.abs(x - pen.x) > pen.halfWidth || Math.abs(z - pen.z) > pen.halfLength) throw new Error('Fish crossed its net: ' + i)
         }
-        if (school.depth[i] < 0.179 || school.depth[i] > 1.501) throw new Error('Invalid depth: ' + i)
+        if (school.depth[i] < FISH_DEPTH.surfaceClearance - 0.001 || school.depth[i] > FISH_DEPTH.default + 0.001) {
+          throw new Error('Invalid depth: ' + i)
+        }
       }
     }
     const metrics = measureSchool(school)

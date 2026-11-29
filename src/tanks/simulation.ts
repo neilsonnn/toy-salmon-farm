@@ -1,5 +1,5 @@
 import { angleDelta, FISH_LENGTH, FoidSpines, SPINE_LINKS, SPINE_POINTS, type SwimCommand } from './locomotion'
-import { clampMaxDepth, FISH_DEPTH } from './depth'
+import { clampMaxDepth, FISH_DEPTH, SWIM_DEPTH_REFERENCE } from './depth'
 import { FISH_TRAITS, normalizeFishTraits, type FishTraits } from './fishTraits'
 import { BREAD_SURFACE_DEPTH, type BreadTarget } from './breadTargets'
 import {
@@ -12,7 +12,7 @@ const PEN_HALF_SIZE = 2.6, DOCK_WIDTH = 0.6
 const PEN_PITCH = PEN_HALF_SIZE * 2 + DOCK_WIDTH + 0.1
 export const TANK_LAYOUT = { halfWidth: PEN_HALF_SIZE, halfLength: PEN_HALF_SIZE, pitchX: PEN_PITCH, pitchZ: PEN_PITCH, dockWidth: DOCK_WIDTH } as const
 // Matching letters share one enclosure. The center pen remains first for both solvers.
-const ENCLOSURES = ['ABCDE', 'AFGHH', 'IF@JK', 'LMMMK', 'NOPQQ'] as const
+const ENCLOSURES = ['ABCDE', 'AFGHH', 'IF@JK', 'LRMSK', 'NOPQQ'] as const
 const TILE_POPULATIONS = [
   [12, 12, 12, 12, 12],
   [12, 16, 32, 24, 12],
@@ -49,6 +49,7 @@ export const MAX_TURN_RATE = 2.4
 export const MIN_SWIM_SPEED = 0.16
 export const CRUISE_SPEED = { min: FISH_TRAITS.minSpeed, max: FISH_TRAITS.maxSpeed } as const
 export const FISH_SIZE = { min: FISH_TRAITS.minSize, max: FISH_TRAITS.maxSize } as const
+const COHORT_SIZE_RANGE = { min: 0.44, max: 0.80 } as const
 // Bounds for the preferred rounded-rectangle route. Actual net clearance still
 // comes from the wall look-ahead and the body's contact model.
 export const FISH_ROAM_ROUTE = {
@@ -256,10 +257,10 @@ export class FishSchool extends SchoolClock {
     const random = this.random = seededRandom(seed)
     const { minSize, maxSize, minSpeed, maxSpeed } = this.fishTraits
     const waterColumn = this.maxDepth - FISH_DEPTH.surfaceClearance
-    const defaultColumn = FISH_DEPTH.default - FISH_DEPTH.surfaceClearance
+    const referenceColumn = SWIM_DEPTH_REFERENCE - FISH_DEPTH.surfaceClearance
     const depthBlend = this.emergeFromDepth ? START_DEPTH_BLEND : 0
-    const sizeScale = (maxSize - minSize) / (FISH_SIZE.max - FISH_SIZE.min)
-    const sizeOffset = minSize - FISH_SIZE.min * sizeScale
+    const sizeScale = (maxSize - minSize) / (COHORT_SIZE_RANGE.max - COHORT_SIZE_RANGE.min)
+    const sizeOffset = minSize - COHORT_SIZE_RANGE.min * sizeScale
     let i = 0
     PENS.forEach((pen, p) => {
       const population = p === 0 ? this.mainPopulation : pen.population
@@ -268,9 +269,9 @@ export class FishSchool extends SchoolClock {
         const theta = j * 2.399963229728653 + (random() - 0.5) * 0.12
         // Mixed age cohorts, not a small jitter around one adult size.
         const age = random()
-        const cohortSize = age < 0.24 ? FISH_SIZE.min + random() * 0.1
+        const cohortSize = age < 0.24 ? COHORT_SIZE_RANGE.min + random() * 0.1
           : age < 0.82 ? 0.54 + random() ** 1.2 * 0.14
-            : 0.69 + random() * (FISH_SIZE.max - 0.69)
+            : 0.69 + random() * (COHORT_SIZE_RANGE.max - 0.69)
         this.length[i] = cohortSize * sizeScale + sizeOffset
         const inner = 0.08 + this.length[i] * 0.18
         const radialSample = (j * 0.414213562373095 + random() * 0.28) % 1
@@ -283,7 +284,7 @@ export class FishSchool extends SchoolClock {
         this.z[i] = pen.z + directionZ * pen.halfLength * radius
         this.heading[i] = Math.atan2(directionX ** 3 / pen.halfWidth, -(directionZ ** 3) / pen.halfLength) + (random() - 0.5) * 0.13
         const cruisingDepth = 0.2 + random() ** 1.1 * 1.08
-        const lane = (cruisingDepth - FISH_DEPTH.surfaceClearance) / defaultColumn
+        const lane = (cruisingDepth - FISH_DEPTH.surfaceClearance) / referenceColumn
         this.settledLane[i] = lane
         // Begin below the cruising lane so the school swims up into view.
         this.depth[i] = FISH_DEPTH.surfaceClearance + (lane + (1 - lane) * depthBlend) * waterColumn

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { angleDelta, BODY_MASS, FISH_LENGTH, FoidSpines, SPINE_LINKS, SPINE_POINTS, type SwimCommand } from '../../src/tanks/locomotion'
-import { PREVIOUS_STROKE_BALANCE, STROKE_BALANCE, type StrokeBalance } from '../../src/tanks/strokeBalance'
+import { STROKE_BALANCE, type StrokeBalance } from '../../src/tanks/strokeBalance'
 const SCALE = 0.6, TAU = Math.PI * 2
 function command(time: number, overrides: Partial<SwimCommand> = {}): SwimCommand {
   return { turn: 0, effort: 0.8, frequency: 2.3, phase: time * 2.3 * TAU, gain: 1, brake: 0, ...overrides }
@@ -242,7 +242,7 @@ describe('Coupled fish mechanics', () => {
           tailBeat: 2 * Math.hypot(tailSin, tailCos) / samples, speed: speed / samples, travel,
         }
       }
-      const previous = sample(PREVIOUS_STROKE_BALANCE), next = sample(STROKE_BALANCE)
+      const previous = sample(STROKE_BALANCE), next = sample({ ...STROKE_BALANCE, headSway: 0.65, bodyFlex: 0.78, tailDrive: 1.14 })
       expect(next.snoutRate).toBeLessThan(previous.snoutRate * 0.98)
       expect(next.torsoBend).toBeLessThan(previous.torsoBend * 0.95)
       expect(next.tailBeat).toBeGreaterThan(previous.tailBeat * 1.03)

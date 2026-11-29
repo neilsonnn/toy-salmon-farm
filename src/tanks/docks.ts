@@ -1,7 +1,7 @@
 import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry, Float32BufferAttribute,
   Group, InstancedBufferAttribute, InstancedMesh, LatheGeometry, LineBasicMaterial, LineSegments,
-  Mesh, MeshStandardMaterial, Object3D, Shape, ShapeGeometry,
+  Mesh, MeshStandardMaterial, Object3D,
   SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3,
   type Texture,
 } from 'three'
@@ -52,7 +52,7 @@ export function createDocks(
   const wood = new MeshStandardMaterial({
     name: 'TanksTimber',
     ...textures, color: textures.map ? '#b7b5a6' : '#8d8b77', roughness: 0.94,
-    normalScale: new Vector2(0.48, 0.48), envMapIntensity: 0.65,
+    normalScale: new Vector2(0.24, 0.24), envMapIntensity: 0.65,
   })
   wood.onBeforeCompile = shader => {
     shader.vertexShader = `attribute vec2 plankOffset;\nattribute vec3 plankScale;\n${shader.vertexShader}`
@@ -72,12 +72,27 @@ export function createDocks(
     const timberVaryings = '#include <common>\nvarying vec3 vTimberPosition;\nvarying float vTimberDesaturation;'
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', timberVaryings)
+      .replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+          vec3 untexturedWood = diffuseColor.rgb * vec3(0.0604, 0.0579, 0.0505);
+        #endif
+        #include <map_fragment>
+        #ifdef USE_MAP
+          diffuseColor.rgb = mix(untexturedWood, diffuseColor.rgb, 0.52);
+        #endif
+      `)
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float luminance = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luminance), vTimberDesaturation);
         float damp = 1.0 - smoothstep(-0.025, 0.23, vTimberPosition.y);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.54, 0.48, 0.40), damp * 0.72);
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        #ifdef USE_ROUGHNESSMAP
+          roughnessFactor = mix(roughness * 0.8371, roughnessFactor, 0.55);
+        #endif
       `)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', timberVaryings)
@@ -90,7 +105,7 @@ export function createDocks(
         vTimberPosition = (modelMatrix * timberPosition).xyz;
       `)
   }
-  wood.customProgramCacheKey = () => 'weathered-timber-v3'
+  wood.customProgramCacheKey = () => 'weathered-timber-v4'
   const floatRadius = dockWidth * 0.45
   const floatCenter = DECK_SURFACE_HEIGHT - DECK_PLANK_THICKNESS - floatRadius + 0.006
   const floatMaterial = new MeshStandardMaterial({ name: 'TanksFloats', color: '#929389', roughness: 0.96, envMapIntensity: 0.43 })
@@ -246,8 +261,6 @@ export function createDocks(
       offsets[i * 2] = random() * 0.87; offsets[i * 2 + 1] = random() * 0.12
       scales[i * 3] = 0.10; scales[i * 3 + 1] = 0.72 + random() * 0.22; scales[i * 3 + 2] = sectionFinish.desaturation
     })
-    planks.castShadow = true
-    planks.receiveShadow = true
     group.add(planks)
     const bolts = new InstancedMesh(boltGeometry, metalMaterial, nails.length)
     bolts.layers.set(DECK_TOP_LAYER)
@@ -274,7 +287,6 @@ export function createDocks(
       const float = new Mesh(floatGeometry, floatMaterial)
       float.position.set(floatX, floatCenter, floatZ)
       float.rotation.y = turn
-      float.castShadow = true
       group.add(float)
       for (const band of [1 / 3, 2 / 3]) for (const wrap of [-1, 1]) {
         const axial = (band - 0.5) * floatLength + wrap * 0.007 + (rigRandom() - 0.5) * 0.005
@@ -337,13 +349,6 @@ export function createDocks(
     }
     addSection(x, z, -halfLength(-1), halfLength(1), Math.PI / 2)
   }
-  const scrapShape = new Shape()
-  scrapShape.moveTo(-0.17, -0.04); scrapShape.lineTo(-0.11, 0.04); scrapShape.lineTo(0.01, 0.065)
-  scrapShape.lineTo(0.08, 0.03); scrapShape.lineTo(0.2, 0.07); scrapShape.lineTo(0.17, -0.035); scrapShape.lineTo(0.02, -0.02); scrapShape.closePath()
-  const scrap = new Mesh(new ShapeGeometry(scrapShape), new MeshStandardMaterial({ color: '#287a9e', roughness: 0.45, side: 2 }))
-  scrap.rotation.x = -Math.PI / 2; scrap.position.set(0.05, DECK_SURFACE_HEIGHT + 0.013, 1.8)
-  scrap.scale.setScalar(0.75)
-  docks.find(dock => dock.x === 0 && dock.z === pitchZ / 2)?.group.add(scrap)
   // A few rusty repair plates are deliberately sparse.
   for (const [x, z] of [[-pitchX / 2, 0], [pitchX / 2, 0], [0, -1.5 * pitchZ], [0, -pitchZ / 2]]) {
     const plate = new Mesh(new BoxGeometry(0.19, 0.009, 0.37), rustMaterial)
@@ -369,7 +374,6 @@ export function createDocks(
       const merged = mergeGeometries(geometries, false)
       if (merged) {
         const mesh = new Mesh(merged, material)
-        mesh.castShadow = material !== floatRope; mesh.receiveShadow = true
         if (material !== floatMaterial && material !== floatRope) mesh.layers.set(DECK_TOP_LAYER)
         dock.group.add(mesh)
       }

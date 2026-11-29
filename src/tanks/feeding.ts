@@ -1,9 +1,10 @@
 import { Color, DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D } from 'three'
 import { MAX_BREAD_TARGETS, type BreadFishPose, type BreadTarget, type ReadBreadFishPose } from './breadTargets'
+import { FISH_DEPTH } from './depth'
 import { PENS, seededRandom, type Pen } from './simulation'
 import { sampleRenderedWaterHeight, type WaterWaveUniforms } from './water'
 
-const CRUMBS_PER_FEED = 24
+const CRUMBS_PER_FEED = 18
 const MAX_FEEDINGS = 8
 const LAND_TIME = 0.14
 const MAX_SPLASHES = 16
@@ -73,6 +74,18 @@ export function createFeeding(waves: WaterWaveUniforms, fishPens: Uint8Array, re
     splashes.push({ x, z, started: time, strength, phase: splashRandom() * Math.PI * 2 })
   }
 
+  function finishChase(crumb: Crumb, time: number) {
+    const fish = crumb.fish
+    crumb.lastFish = fish
+    crumb.fish = -1
+    if (crumb.departureDepth === undefined) return
+    const dive = { fish, returnDepth: Math.max(FISH_DEPTH.surfaceClearance, crumb.departureDepth), started: time }
+    crumb.departureDepth = undefined
+    dives.set(fish, dive)
+    reserved.add(fish)
+    targets.push(dive)
+  }
+
   function recruit(spot: FeedingSpot, age: number) {
     const pending = spot.crumbs.filter(crumb => crumb.fish < 0 && !crumb.eaten)
     const candidates: { fish: number; score: number; x: number; z: number; heading: number; depth: number; approach: number }[] = []
@@ -122,11 +135,8 @@ export function createFeeding(waves: WaterWaveUniforms, fishPens: Uint8Array, re
     }
     for (const spot of spots) for (const crumb of spot.crumbs) {
       if (crumb.fish < 0 || crumb.eaten) continue
-      if (time - spot.started >= crumb.chaseUntil) {
-        crumb.lastFish = crumb.fish
-        crumb.fish = -1
-        crumb.departureDepth = undefined
-      } else reserved.add(crumb.fish)
+      if (time - spot.started >= crumb.chaseUntil) finishChase(crumb, time)
+      else reserved.add(crumb.fish)
     }
     let count = 0
     for (const spot of spots) {
@@ -161,10 +171,8 @@ export function createFeeding(waves: WaterWaveUniforms, fishPens: Uint8Array, re
             const reachZ = pose.z + Math.sin(pose.heading) * 0.10
             const reach = Math.min(Math.hypot(pose.x - x, pose.z - z), Math.hypot(reachX - x, reachZ - z))
             if (Math.abs(pose.depth + surface) < 0.14 && reach < 0.195) {
-              const dive = { fish, returnDepth: crumb.departureDepth, started: time }
-              dives.set(fish, dive)
-              targets.push(dive)
               crumb.eaten = true
+              finishChase(crumb, time)
               splash(x, z, time, 0.55)
               continue
             }

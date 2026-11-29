@@ -6,10 +6,10 @@ export interface FishTraits {
 }
 
 export const FISH_TRAITS: Readonly<FishTraits> = {
-  minSize: 0.44,
-  maxSize: 0.80,
-  minSpeed: 0.26,
-  maxSpeed: 0.76,
+  minSize: 0.43,
+  maxSize: 0.81,
+  minSpeed: 0.16,
+  maxSpeed: 0.89,
 }
 export const FISH_TRAIT_LIMITS = {
   size: { min: 0.24, max: 1.20, step: 0.01 },

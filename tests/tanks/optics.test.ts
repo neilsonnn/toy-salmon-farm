@@ -7,9 +7,9 @@ describe('Silted water visibility', () => {
     const dorsal = waterTransmittance(0.15)
     const underside = waterTransmittance(0.35)
     expect(Math.min(...surface)).toBeGreaterThan(0.6)
-    for (let channel = 0; channel < 3; channel++) expect(underside[channel]).toBeLessThan(dorsal[channel] * 0.4)
-    expect(Math.max(...waterTransmittance(0.6))).toBeLessThan(0.06)
-    expect(Math.max(...waterTransmittance(0.9))).toBeLessThan(0.01)
+    for (let channel = 0; channel < 3; channel++) expect(underside[channel]).toBeLessThan(dorsal[channel] * 0.5)
+    expect(Math.max(...waterTransmittance(0.6))).toBeLessThan(0.085)
+    expect(Math.max(...waterTransmittance(0.9))).toBeLessThan(0.015)
   })
 
   it('fades continuously with depth and increases extinction as the murk slider rises', () => {

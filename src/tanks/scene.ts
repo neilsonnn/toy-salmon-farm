@@ -1,8 +1,8 @@
 import {
   ACESFilmicToneMapping, AgXToneMapping, AmbientLight, BufferGeometry, Color, DataTexture, DepthTexture,
-  DirectionalLight, EquirectangularReflectionMapping, Float32BufferAttribute, Group,
+  DirectionalLight, EquirectangularReflectionMapping, Float32BufferAttribute, FloatType, Group,
   HalfFloatType, HemisphereLight, LinearToneMapping, Matrix4, Mesh, MeshStandardMaterial, MOUSE, NeutralToneMapping, NoToneMapping,
-  Object3D, PCFSoftShadowMap, PerspectiveCamera, Plane, PlaneGeometry, PMREMGenerator,
+  Object3D, PerspectiveCamera, Plane, PlaneGeometry, PMREMGenerator,
   Points, Raycaster, RGBAFormat, Scene, ShaderMaterial, SRGBColorSpace, TOUCH, UnsignedByteType,
   UnsignedIntType, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
   type Material, type Texture,
@@ -33,9 +33,9 @@ interface SceneCallbacks { onReady: () => void; onError: (error: TanksSceneError
 interface CameraView { position: Vector3; target: Vector3 }
 const MAX_TEST_FISH_COUNT = 10_000
 const GPU_SCHOOL_THRESHOLD = 1000
-export const MAX_SIMULATION_RATE = 16
+export const MAX_SIMULATION_RATE = 8
 const SKY_INTENSITY = 0.26
-const BASE_WATER_COLOR = new Color(DEFAULT_APPEARANCE.waterTint)
+const BASE_WATER_COLOR = new Color('#19261f')
 const TONE_MAPPING = { ACES: ACESFilmicToneMapping, AgX: AgXToneMapping, Neutral: NeutralToneMapping, Linear: LinearToneMapping }
 
 function createColorGrade(width: number, height: number) {
@@ -82,7 +82,7 @@ export class TanksScene {
   private readonly detailedGpu: DetailedGpuSchool | null
   private readonly renderer: WebGLRenderer
   private readonly scene = new Scene()
-  private readonly sun = new DirectionalLight('#fff4d9', 2.1)
+  private readonly sun = new DirectionalLight('#edf0ec', DEFAULT_APPEARANCE.sunPower)
   private readonly underwater = new Group()
   private readonly camera = new PerspectiveCamera(40, 1, 0.1, 150)
   private readonly reflectionCamera = new PerspectiveCamera(40, 1, 0.1, 150)
@@ -100,6 +100,7 @@ export class TanksScene {
   private readonly reflectionClip = [new Plane(new Vector3(0, 1, 0), 0.018)]
   private readonly floatRenderPass = { value: 0 }
   private readonly darkWater = BASE_WATER_COLOR.clone()
+  private readonly solidSkyTexture = new DataTexture(new Float32Array([0, 0, 0, 1]), 1, 1, RGBAFormat, FloatType)
   private readonly lookAt = new Vector3()
   private readonly up = new Vector3()
   private readonly textures = new Set<Texture>()
@@ -184,9 +185,6 @@ export class TanksScene {
     this.renderer.setClearColor(this.darkWater)
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
-    this.renderer.shadowMap.enabled = false
-    this.renderer.shadowMap.type = PCFSoftShadowMap
-    this.renderer.shadowMap.autoUpdate = false
     this.renderer.localClippingEnabled = true
     this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
       const error = shaderCompilationError(gl, program, vertex, fragment)
@@ -229,6 +227,7 @@ export class TanksScene {
     this.environment.mapping = EquirectangularReflectionMapping
     this.environment.needsUpdate = true
     this.textures.add(this.environment)
+    this.textures.add(this.solidSkyTexture)
     this.scene.background = this.environment
     this.scene.backgroundIntensity = SKY_INTENSITY
     this.scene.environment = this.environment
@@ -301,8 +300,6 @@ export class TanksScene {
         const generator = new PMREMGenerator(this.renderer)
         this.environmentTarget = generator.fromEquirectangular(hdr)
         this.scene.environment = this.environmentTarget.texture
-        this.scene.background = hdr
-        this.water.material.uniforms.uEnvironment.value = hdr
         generator.dispose()
       } else this.callbacks.onEnvironmentFallback()
       const wood = woodResult.status === 'fulfilled' ? woodResult.value : { map: null, normalMap: null, roughnessMap: null }
@@ -314,7 +311,6 @@ export class TanksScene {
       this.scene.add(this.nets.ties)
       this.underwater.add(this.nets.submerged)
       this.initialized = true
-      this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
       this.lastFrame = performance.now()
       if (!document.hidden) this.renderer.setAnimationLoop(this.frame)
     } catch (error) {
@@ -323,14 +319,6 @@ export class TanksScene {
   }
 
   setPaused(value: boolean) { this.paused = value; this.physics?.suspend(value || document.hidden); this.accumulator = 0; this.lastFrame = performance.now(); this.dirty = true }
-  setShadows(enabled: boolean) {
-    const { shadowMap } = this.renderer
-    if (shadowMap.enabled === enabled) return
-    shadowMap.enabled = enabled
-    this.sun.castShadow = enabled
-    shadowMap.needsUpdate = enabled
-    this.dirty = true
-  }
   getSimulationRate() { return this.simulationRate }
   setSimulationRate(rate: number) {
     if (!Number.isFinite(rate)) return
@@ -341,9 +329,10 @@ export class TanksScene {
   setAppearance(changes: Partial<SceneAppearance>) {
     this.appearance = normalizeAppearance(changes, this.appearance)
     const {
-      exposure, contrast, blackCrush, saturation, waterTint, waveHeight, waveSpeed,
-      fineRippleStrength, fineRippleSize, skyReflection, reflections, murk,
+      sunPower, exposure, contrast, blackCrush, saturation, waterTint, waveHeight, waveSpeed,
+      fineRippleStrength, fineRippleSize, solidSkyColor, solidSkyExposure, skyReflection, reflections, murk,
     } = this.appearance
+    this.sun.intensity = sunPower
     this.renderer.toneMappingExposure = exposure
     this.darkWater.set(waterTint)
     const uniforms = this.water.material.uniforms
@@ -354,6 +343,8 @@ export class TanksScene {
     uniforms.uFineRippleStrength.value = fineRippleStrength
     uniforms.uFineRippleSize.value = fineRippleSize
     uniforms.uMurk.value = murk
+    new Color(solidSkyColor).multiplyScalar(solidSkyExposure).toArray(this.solidSkyTexture.image.data)
+    this.solidSkyTexture.needsUpdate = true
     uniforms.uSkyReflection.value = skyReflection
     uniforms.uReflectionStrength.value = reflections
     this.water.setWaveSpeed(waveSpeed)
@@ -427,7 +418,6 @@ export class TanksScene {
     if (!this.initialized || this.disposed) throw new Error('Wait for the scene to finish loading.')
     try {
       this.setViewport(width, height, 1, false)
-      this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
       this.render()
       // Read in the same task as the render; preserving the drawing buffer is unnecessary.
       return this.renderer.domElement.toDataURL('image/webp', 0.92)
@@ -460,16 +450,8 @@ export class TanksScene {
   }
 
   private addLighting() {
-    this.scene.add(new HemisphereLight('#d5dfd7', '#34452b', 1.45), new AmbientLight('#9baa91', 0.3))
-    const sun = this.sun
-    sun.position.set(-9, 19, -8)
-    sun.shadow.mapSize.set(2048, 2048)
-    sun.shadow.camera.left = -20; sun.shadow.camera.right = 20
-    sun.shadow.camera.top = 23; sun.shadow.camera.bottom = -23
-    sun.shadow.camera.near = 1; sun.shadow.camera.far = 65
-    sun.shadow.normalBias = 0.018; sun.shadow.bias = -0.00015
-    sun.shadow.radius = 3
-    this.scene.add(sun)
+    this.sun.position.set(0, 24, 0)
+    this.scene.add(this.sun, new HemisphereLight('#d5dfd7', '#34452b', 1.45), new AmbientLight('#9baa91', 0.3))
   }
 
   private addBottom() {
@@ -493,7 +475,6 @@ export class TanksScene {
     material.userData.time = time
     const bottom = new Mesh(geometry, material)
     bottom.position.y = -4.3
-    bottom.receiveShadow = true
     this.underwater.add(bottom)
   }
 
@@ -679,6 +660,7 @@ export class TanksScene {
 
   private render() {
     const { renderer, scene, camera, reflectionCamera, water } = this
+    const sky = this.appearance.solidSky ? this.solidSkyTexture : this.environment
     camera.updateMatrixWorld()
     // The underwater pass remains linear HDR; absorption is applied once at the surface.
     water.mesh.visible = false
@@ -688,11 +670,12 @@ export class TanksScene {
     renderer.clippingPlanes = this.underwaterClip
     renderer.setRenderTarget(this.refraction)
     renderer.render(scene, camera)
-    // Mirrored camera supplies real dock reflections, together with the photographed sky.
+    // Use the selected sky behind the dock reflections.
     this.underwater.visible = false
     this.floatRenderPass.value = 1
-    scene.background = this.environment
+    scene.background = sky
     scene.backgroundIntensity = SKY_INTENSITY * this.appearance.skyReflection
+    water.material.uniforms.uEnvironment.value = sky
     reflectionCamera.position.copy(camera.position)
     reflectionCamera.position.y *= -1
     camera.getWorldDirection(this.lookAt)
@@ -743,7 +726,6 @@ export class TanksScene {
       const drawable = object as Mesh
       if (drawable.geometry) geometries.add(drawable.geometry)
       if (drawable.material) (Array.isArray(drawable.material) ? drawable.material : [drawable.material]).forEach(material => materials.add(material))
-      if (object instanceof DirectionalLight) { object.shadow.map?.dispose(); object.shadow.mapPass?.dispose() }
     })
     geometries.forEach(geometry => geometry.dispose())
     materials.forEach(material => material.dispose())

@@ -9,17 +9,18 @@ import { PENS, seededRandom, TANK_LAYOUT } from './simulation'
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const
 const TIE_POSITIONS = [0.32, 0.70] as const
 const WALL_CLEARANCE = 0.044
-const SWIM_CLEARANCE = 0.15
+const SWIM_CLEARANCE = 0.026
 const BOTTOM_CLEARANCE = 0.18
-const BELLY_WIDTH = 0.19
 const SPAN_STEPS = 7
 const DEPTH_STEPS = 10
+const TOP_ROWS = 3
+const TOP_DROP = 0.30
 const VERTICES_PER_SPAN = (SPAN_STEPS + 1) * (DEPTH_STEPS + 1)
-const WALL_PROFILE = Array.from({ length: DEPTH_STEPS + 1 }, (_, row) => {
-  const down = row / DEPTH_STEPS
-  const shoulder = 1 - (1 - Math.min(1, down / 0.28)) ** 3
-  return { down, shoulder, belly: BELLY_WIDTH * shoulder * (1 - down) ** 1.25 }
-})
+
+function wallDrop(row: number, height: number) {
+  if (row <= TOP_ROWS) return TOP_DROP * row / TOP_ROWS
+  return TOP_DROP + (height - TOP_DROP) * (row - TOP_ROWS) / (DEPTH_STEPS - TOP_ROWS)
+}
 
 interface SideBolt {
   dock: FloatingDock
@@ -84,8 +85,7 @@ export function createPenNets(docks: readonly FloatingDock[], maxDepth: number) 
   const submerged = new Group(), ties = new Group()
   const { pitchX, pitchZ, dockWidth } = TANK_LAYOUT
   const anchors: Anchor[] = []
-  const spans: { start: Anchor; end: Anchor; length: number; sag: number; outwardX: number; outwardZ: number; offset: number;
-    centerX: number; centerZ: number; halfWidth: number; halfLength: number }[] = []
+  const spans: { start: Anchor; end: Anchor; length: number; sag: number; outwardX: number; outwardZ: number; offset: number }[] = []
   const junctions = new Map<string, [number, number]>()
   const findDock = (atX: number, atZ: number) => docks.find(({ x, z }) => Math.abs(x - atX) < 0.001 && Math.abs(z - atZ) < 0.001)
   const random = seededRandom(10307)
@@ -94,7 +94,7 @@ export function createPenNets(docks: readonly FloatingDock[], maxDepth: number) 
   const floors: { mesh: Mesh; slack: number }[] = []
 
   for (const pen of PENS) {
-    const netSlack = pen === PENS[0] ? 0.95 : pen.columns === 3 ? 1.90 : 0.35 + slackRandom() * 1.52
+    const netSlack = pen === PENS[0] ? 0.95 : 0.35 + slackRandom() * 1.52
     const halfWidth = pen.halfWidth + WALL_CLEARANCE, halfLength = pen.halfLength + WALL_CLEARANCE
     const bagWidth = pen.halfWidth + SWIM_CLEARANCE, bagLength = pen.halfLength + SWIM_CLEARANCE
     const dockHalfWidth = pen.columns * pitchX / 2, dockHalfLength = pen.rows * pitchZ / 2
@@ -144,8 +144,7 @@ export function createPenNets(docks: readonly FloatingDock[], maxDepth: number) 
       const dx = end.rest.x - start.rest.x, dz = end.rest.z - start.rest.z
       const length = Math.hypot(dx, dz)
       const sag = Math.min(0.32, netSlack * Math.min(0.205, (0.031 + 0.009 * Math.sin(spans.length * 2.17)) * length * length))
-      spans.push({ start, end, length, sag, outwardX: dz / length, outwardZ: -dx / length, offset,
-        centerX: pen.x, centerZ: pen.z, halfWidth: bagWidth, halfLength: bagLength })
+      spans.push({ start, end, length, sag, outwardX: dz / length, outwardZ: -dx / length, offset })
       offset += length
     }
 
@@ -290,23 +289,29 @@ export function createPenNets(docks: readonly FloatingDock[], maxDepth: number) 
       setRope(lashings, index * 4 + 2, crossMiddle, crossEnd)
       setRope(lashings, index * 4 + 3, crossEnd, tie.to.bolt.head)
     }
-    for (const [index, { start, end, length, sag, outwardX, outwardZ, centerX, centerZ, halfWidth, halfLength }] of spans.entries()) {
-      const current = (0.031 + 0.012 * Math.sin(time * 0.64 + index * 0.67)) * Math.min(1, start.foot.distanceTo(end.foot) / length)
+    for (const [index, { start, end, length, sag, outwardX, outwardZ }] of spans.entries()) {
+      const current = (0.020 + 0.009 * Math.sin(time * 0.64 + index * 0.67)) * Math.min(1, start.foot.distanceTo(end.foot) / length)
       for (let column = 0; column <= SPAN_STEPS; column++) {
         const across = column / SPAN_STEPS, slack = 4 * across * (1 - across)
         top.lerpVectors(start.head, end.head, across)
         top.y -= slack * sag
+        // Loose spans pull in toward the pen as they hang alongside the floats.
+        const inset = 0.035 * slack * Math.min(1, Math.max(0, (0.21 - top.y) / 0.13))
+        top.x -= outwardX * inset
+        top.z -= outwardZ * inset
         if (column > 0) setRope(deckRope, index * SPAN_STEPS + column - 1, previous, top)
         previous.copy(top)
         const bottomX = start.foot.x + (end.foot.x - start.foot.x) * across
         const bottomZ = start.foot.z + (end.foot.z - start.foot.z) * across
+        const height = depth + top.y
         for (let row = 0; row <= DEPTH_STEPS; row++) {
-          const { down, shoulder, belly } = WALL_PROFILE[row]
-          const bow = 4 * down * (1 - down) * slack * current
+          const drop = wallDrop(row, height), y = top.y - drop
+          const edge = 1 - (1 - Math.min(1, drop / 0.22)) ** 3
+          const belowFloats = Math.max(0, Math.min(1, (-y - 0.33) / (depth - 0.33)))
+          const bow = 4 * belowFloats * (1 - belowFloats) * slack * current
           wallPositions.setXYZ(index * VERTICES_PER_SPAN + column * (DEPTH_STEPS + 1) + row,
-            top.x + (bottomX - top.x) * shoulder + (bottomX - centerX) * belly / halfWidth + outwardX * bow,
-            top.y + (-depth - top.y) * down,
-            top.z + (bottomZ - top.z) * shoulder + (bottomZ - centerZ) * belly / halfLength + outwardZ * bow)
+            top.x + (bottomX - top.x) * edge + outwardX * bow, y,
+            top.z + (bottomZ - top.z) * edge + outwardZ * bow)
         }
       }
     }
@@ -316,12 +321,12 @@ export function createPenNets(docks: readonly FloatingDock[], maxDepth: number) 
 
   function setMaxDepth(value: number) {
     depth = value + BOTTOM_CLEARANCE
-    // Keep the shoulder outside the swim bounds. The lower bowl rounds in below the deepest fish.
+    // The wall hangs inside the floats and the bowl rounds in below the fish.
     for (const { mesh, slack } of floors) {
       mesh.position.y = -depth
       mesh.scale.y = 0.57 + value * 0.18 + 0.138 * slack
     }
-    for (let i = 0; i < wallUv.count; i++) wallUv.setY(i, (depth + DECK_SURFACE_HEIGHT) * (i % (DEPTH_STEPS + 1)) / DEPTH_STEPS)
+    for (let i = 0; i < wallUv.count; i++) wallUv.setY(i, wallDrop(i % (DEPTH_STEPS + 1), depth + DECK_SURFACE_HEIGHT))
     wallUv.needsUpdate = true
     update(time)
   }
