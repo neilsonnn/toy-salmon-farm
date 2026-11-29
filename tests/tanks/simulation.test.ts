@@ -188,25 +188,38 @@ describe('Foids schooling with physical swimmers', () => {
 describe('Real-time schooling', () => {
   it('seeds each fish at the same relative depth in the selected water column', () => {
     const baseline = new FishSchool(81571)
+    const topFor = (maxDepth: number) => Math.max(FISH_DEPTH.surfaceClearance, maxDepth * 0.25)
+    const baselineTop = topFor(baseline.getMaxDepth())
     for (const maxDepth of [FISH_DEPTH.min, FISH_DEPTH.max]) {
       const school = new FishSchool(81571, undefined, { maxDepth })
+      const shallowest = topFor(maxDepth)
       for (let i = 0; i < school.count; i++) {
-        const lane = (baseline.depth[i] - FISH_DEPTH.surfaceClearance) / (FISH_DEPTH.default - FISH_DEPTH.surfaceClearance)
-        expect(school.depth[i]).toBeCloseTo(FISH_DEPTH.surfaceClearance + lane * (maxDepth - FISH_DEPTH.surfaceClearance), 5)
-        expect(school.depth[i]).toBeGreaterThanOrEqual(FISH_DEPTH.surfaceClearance)
+        const lane = (baseline.depth[i] - baselineTop) / (baseline.getMaxDepth() - baselineTop)
+        expect(school.depth[i]).toBeCloseTo(shallowest + lane * (maxDepth - shallowest), 5)
+        expect(school.depth[i]).toBeGreaterThanOrEqual(shallowest)
         expect(school.depth[i]).toBeLessThanOrEqual(maxDepth)
       }
     }
   })
 
-  it('starts the opening school below its cruising depths and swims it into view', () => {
-    const school = new FishSchool(81571, 1, { mainPopulation: 120, realtime: true, emergeFromDepth: true })
-    const mean = () => school.depth.slice(0, school.mainPopulation).reduce((sum, depth) => sum + depth, 0) / school.mainPopulation
-    const initial = mean()
-    expect(Math.min(...school.depth)).toBeGreaterThan(0.8)
-    expect(Math.max(...school.depth)).toBeLessThan(FISH_DEPTH.default)
-    for (let i = 0; i < 360; i++) school.step(1 / 60)
-    expect(mean()).toBeLessThan(initial - 0.2)
+  it('starts the opening school at varied cruising depths and fin poses', () => {
+    const school = new FishSchool(81571, 1, { mainPopulation: 120, realtime: true })
+    const { settledLane } = school.getNavigationSeed()
+    const waterColumn = school.getMaxDepth() - FISH_DEPTH.surfaceClearance
+    for (let i = 0; i < school.mainPopulation; i++) {
+      expect(school.depth[i]).toBeCloseTo(FISH_DEPTH.surfaceClearance + settledLane[i] * waterColumn, 6)
+    }
+    const mainDepths = school.depth.subarray(0, school.mainPopulation)
+    expect(Math.min(...mainDepths)).toBeGreaterThanOrEqual(0.4)
+    const shallowFish = mainDepths.filter(depth => depth < 0.6)
+    const deepFish = school.depth.subarray(0, school.mainPopulation).filter(depth => depth > school.getMaxDepth() * 0.8)
+    expect(shallowFish.length).toBeGreaterThan(school.mainPopulation * 0.1)
+    expect(deepFish.length).toBeGreaterThan(school.mainPopulation * 0.1)
+    const mainFinAngles = school.spines.fins.subarray(0, school.mainPopulation * 4).filter((_, index) => index % 4 === 0)
+    expect(new Set(mainFinAngles).size).toBeGreaterThan(school.mainPopulation * 0.9)
+    const tailOffsets = school.spines.packed.at(-1)!.subarray(0, school.mainPopulation * 4).filter((_, index) => index % 4 === 3)
+    expect(Math.min(...tailOffsets)).toBeLessThan(-0.03)
+    expect(Math.max(...tailOffsets)).toBeGreaterThan(0.03)
   })
 
   it('regularly brings outer swimmers up to the net', () => {

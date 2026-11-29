@@ -10,7 +10,7 @@ scope.onmessage = ({ data }) => {
     if (data.type === 'init') {
       school = new FishSchool(data.seed, data.mask, {
         mainPopulation: data.mainPopulation, realtime: data.realtime, fishTraits: data.fishTraits,
-        maxDepth: data.maxDepth, emergeFromDepth: data.emergeFromDepth,
+        maxDepth: data.maxDepth,
       })
       school.setSwimPersonality(data.personality)
       school.spines.setStrokeBalance(data.strokeBalance)

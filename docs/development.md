@@ -6,7 +6,7 @@ The production app fills the page with the scene. Left-drag, right-drag, touch-d
 
 Plain wheel events and touchscreen gestures go through OrbitControls. A two-finger touch gesture orbits with its midpoint and zooms with its span. Browsers can report the same wheel deltas for a smooth mouse wheel and a trackpad. Trackpad pinch works with ctrl-wheel events and Safari native gesture events, choosing one source when a browser emits both. Shift-scroll changes camera angles while preserving distance. Its smoothing is independent of the render rate, and reset, hidden tabs, and disposal clear pending movement.
 
-The small Debug disclosure exists only in development. It shows the population, rendered frames per second, and completed simulation steps per second. The fast WebGL school reports submitted steps. It also contains pause, feed, reset, murkiness, maximum swimming depth, rendering quality, and local scene-export controls. Its module and stylesheet are excluded from production. Error diagnostics appear there only in development. Production retains a concise error and Retry control if rendering fails.
+The settings gear opens controls for pause, camera reset, water, fish, and rendering quality. The nearby speed button cycles through 1×, 2×, 4×, and 8×. In development, Settings also shows population and performance counters and offers local scene exports. The fast WebGL school reports submitted steps. Error diagnostics appear only in development. Production retains a concise error and Retry control if rendering fails.
 
 Set `?fish=1000` in the address bar to put exactly 1,000 fish in the main tank. The other 17 pens hold 448 fish combined. The query accepts whole numbers from 0 to 10,000 and skips the default opening still. Debug shows both counts. `MAIN_TANK_FISH_COUNT` sets the default when there is no query override.
 
@@ -26,7 +26,7 @@ The initial HTML preloads the HDR as a CORS fetch and all three wood maps as COR
 
 To regenerate these derivatives from the original assets, install `cwebp` and run `node scripts/optimize-assets.mjs 7b9b8d2`. The script reads the original files from Git, filters the environment in linear radiance with spherical area weights, checks the RGBE round-trip error, and encodes the images. It always uses original inputs to avoid cumulative recompression.
 
-To regenerate the opening, run the development server and open `/?opening`. This keeps the initial physical pose frozen. Expand Debug and use Save opening still. The scene renders its own 2880×960 frame directly to `public/tanks/opening.webp`; the export has no HTML overlays. Save thumbnail renders a separate 2560×1440 frame to `media/thumbnail.webp`. A development-only local endpoint accepts fixed capture destinations. The opening camera and CSS cover scaling share the same crop through portrait, landscape and ultrawide layouts.
+To regenerate the opening, run the development server and open `/?opening`. This keeps the initial physical pose frozen. Open Settings and use Save opening still. The scene renders its own 2880×960 frame directly to `public/tanks/opening.webp` without HTML overlays. Save thumbnail renders a separate 2560×1440 frame to `media/thumbnail.webp`. A development-only local endpoint accepts fixed capture destinations. The opening camera and CSS cover scaling share the same crop through portrait, landscape and ultrawide layouts.
 
 Recompress a newly captured opening still with `cwebp` at quality 82 before building so it meets the opening image budget.
 

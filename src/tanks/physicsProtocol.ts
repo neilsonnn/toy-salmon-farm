@@ -8,7 +8,7 @@ export const STATE_STRIDE = 12 + SPINE_LINKS * 2
 export type PhysicsRequest =
   | { type: 'init'; seed: number; mask: number; start: number; end: number; mainPopulation: number;
       realtime: boolean; personality: Readonly<SwimPersonality>; fishTraits: Readonly<FishTraits>; strokeBalance: Readonly<StrokeBalance>;
-      maxDepth: number; emergeFromDepth: boolean }
+      maxDepth: number }
   | { type: 'step'; dt: number; breadTargets?: readonly BreadTarget[] }
   | { type: 'disturb'; x: number; z: number; kind: Disturbance['kind'] }
   | { type: 'max-depth'; depth: number }

@@ -15,7 +15,7 @@ import {
   SWIM_RESISTANCE_LIMITS, type StrokeBalance,
 } from './strokeBalance'
 import { saveSwimPersonality, SWIM_PERSONALITY, type SwimPersonality } from './swimPersonality'
-import './dev.css'
+import './settings.css'
 
 const swimControls = [
   { key: 'bursts', label: 'Speed bursts' },
@@ -117,7 +117,7 @@ interface Props {
   fallbackEnvironment: boolean
 }
 
-export default function DevControls({
+export default function SettingsControls({
   sceneRef, paused, setPaused, maxDepth, setMaxDepth,
   fishTraits, onFishTraitsChange, fallbackEnvironment,
 }: Props) {
@@ -176,7 +176,7 @@ export default function DevControls({
   }
   useEffect(() => {
     const scene = sceneRef.current
-    if (!open || !scene) return
+    if (!import.meta.env.DEV || !open || !scene) return
     let previous = scene.getPerformanceCounters(), previousTime = performance.now()
     const timer = window.setInterval(() => {
       const current = scene.getPerformanceCounters(), now = performance.now()
@@ -215,7 +215,8 @@ export default function DevControls({
     } catch (reason) { setStatus(reason instanceof Error ? reason.message : 'Recording failed.') }
     finally { setRecording(false); setPaused(paused) }
   }
-  const settings = <details className="tanks-debug tanks-debug-settings" onToggle={event => setOpen(event.currentTarget.open)}>
+  const settings = <details className="tanks-debug tanks-debug-settings"
+    onToggle={import.meta.env.DEV ? event => setOpen(event.currentTarget.open) : undefined}>
     <summary className="tanks-overlay-control" aria-label="Settings" title="Settings">
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
         <path d="M10 2h4l.7 3 1.2.7 3-.9 2 3.5-2.2 2.2v3l2.2 2.2-2 3.5-3-.9-1.2.7-.7 3h-4l-.7-3-1.2-.7-3 .9-2-3.5 2.2-2.2v-3L3.1 8.3l2-3.5 3 .9L9.3 5z" />
@@ -322,13 +323,13 @@ export default function DevControls({
       <label htmlFor="reflection-scale">Reflection resolution <output htmlFor="reflection-scale">{Math.round(renderQuality.reflectionScale * 100)}%</output></label>
       <input id="reflection-scale" type="range" min={REFLECTION_SCALE_MIN} max="1" step="0.05" value={renderQuality.reflectionScale} disabled={recording}
         onChange={event => applyRenderQuality({ reflectionScale: Number(event.target.value) })} />
-      <div className="tanks-debug-buttons">
+      {import.meta.env.DEV && <div className="tanks-debug-buttons">
         <button type="button" disabled={recording} onClick={() => save('opening')}>Save opening still</button>
         <button type="button" disabled={recording} onClick={() => save('thumbnail')}>Save thumbnail</button>
         <button type="button" disabled={recording} onClick={record}>Record preview</button>
-      </div>
+      </div>}
       {fallbackEnvironment && <p>Using the procedural sky.</p>}
-      <p role="status">{status}</p>
+      {import.meta.env.DEV && <p role="status">{status}</p>}
     </div>
   </details>
   const nextRate = simulationRate >= MAX_SIMULATION_RATE ? 1 : simulationRate * 2

@@ -32,10 +32,10 @@ function totalBytes(directory) {
 assert(totalBytes('dist') < 2_000_000, 'Keep the full production build under 2 MB.')
 const assets = readdirSync('dist/assets')
 assert(assets.some(name => /^physics\.worker-.*\.js$/.test(name)), 'The physics worker must be bundled.')
-assert(!assets.some(name => /DevControls|dev-.*\.css/.test(name)), 'Development controls must not ship.')
+assert(assets.some(name => /^SettingsControls-.*\.js$/.test(name)), 'Settings and simulation speed must ship.')
 for (const name of assets.filter(name => name.endsWith('.js'))) {
   const source = readFileSync(`dist/assets/${name}`, 'utf8')
-  for (const text of ['Save opening still', 'Save thumbnail', 'Record preview', 'Technical details', 'A study of moving together', 'Return to Neilson']) {
+  for (const text of ['Save opening still', 'Save thumbnail', 'Record preview', '/__capture', 'Technical details', 'A study of moving together', 'Return to Neilson']) {
     assert(!source.includes(text), `Development or obsolete UI leaked into ${name}: ${text}`)
   }
 }

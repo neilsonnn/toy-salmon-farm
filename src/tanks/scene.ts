@@ -27,7 +27,7 @@ import { SceneGestures } from './gestures'
 import { normalizeRenderQuality, readRenderQuality, type RenderQuality } from './renderQuality'
 import type { DetailedGpuSchool } from './detailedGpuSchool'
 import { normalizeSwimPersonality, readSwimPersonality, type SwimPersonality } from './swimPersonality'
-import { normalizeStrokeBalance, readStrokeBalance, STROKE_BALANCE, type StrokeBalance } from './strokeBalance'
+import { normalizeStrokeBalance, readStrokeBalance, type StrokeBalance } from './strokeBalance'
 
 interface SceneCallbacks { onReady: () => void; onError: (error: TanksSceneError) => void; onEnvironmentFallback: () => void }
 interface CameraView { position: Vector3; target: Vector3 }
@@ -146,9 +146,9 @@ export class TanksScene {
     const useFastGpu = preferGpu && mode === 'fast'
     const useDetailedGpu = forceDetailedGpu || (preferGpu && !reference && !useFastGpu)
     const realtime = !useDetailedGpu && !reference
-    const school = new FishSchool(undefined, undefined, { mainPopulation, realtime, fishTraits, maxDepth, emergeFromDepth: true })
+    const school = new FishSchool(undefined, undefined, { mainPopulation, realtime, fishTraits, maxDepth })
     school.setSwimPersonality(readSwimPersonality(params))
-    school.spines.setStrokeBalance(import.meta.env.DEV ? readStrokeBalance() : STROKE_BALANCE)
+    school.spines.setStrokeBalance(readStrokeBalance())
     let detailed: DetailedGpuSchool | null = null
     if (useDetailedGpu) {
       try {

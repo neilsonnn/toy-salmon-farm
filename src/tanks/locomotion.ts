@@ -187,7 +187,7 @@ export class FoidSpines {
     }
   }
 
-  initialize(i: number, heading: number, scale: number, x: number, z: number, speed = 0) {
+  initialize(i: number, heading: number, scale: number, x: number, z: number, speed = 0, stroke?: Pick<SwimCommand, 'phase' | 'effort'>) {
     const length = scale * FISH_LENGTH
     this.yaw.fill(heading, i * N, (i + 1) * N); this.angularVelocity.fill(0, i * N, (i + 1) * N)
     this.velocities.fill(0, i * D, (i + 1) * D); this.acceleration.fill(0, i * D, (i + 1) * D)
@@ -196,12 +196,29 @@ export class FoidSpines {
     this.velocityX[i] = Math.cos(heading) * speed; this.velocityZ[i] = Math.sin(heading) * speed
     this.heading[i] = heading; this.turnRate[i] = 0; this.courseRate[i] = 0; this.filteredCourseRate[i] = 0
     this.steering[i] = 0; this.steeringActivation.fill(0, i * N, (i + 1) * N); this.recruitment[i] = 0; this.integral[i] = 0; this.meanTurn[i] = 0; this.finPhase[i] = 0; this.fins.fill(0, i * 4, i * 4 + 4)
-    let distance = 0
-    for (let k = 0; k < N; k++) distance += CENTER[k] * SEG * length
-    this.centerX[i] = x - Math.cos(heading) * distance; this.centerZ[i] = z - Math.sin(heading) * distance
+    if (stroke) {
+      this.bendStroke(i, heading, stroke.phase, stroke.effort, 0, 1)
+      this.seedFins(i, stroke.phase)
+    }
+    let offsetX = 0, offsetZ = 0
+    for (let k = 0; k < N; k++) {
+      const distance = CENTER[k] * SEG * length, angle = this.yaw[i * N + k]
+      offsetX += Math.cos(angle) * distance
+      offsetZ += Math.sin(angle) * distance
+    }
+    this.centerX[i] = x - offsetX; this.centerZ[i] = z - offsetZ
     this.updatePose(i, scale)
     this.xHistory.fill(this.centerX[i], i * HISTORY, (i + 1) * HISTORY)
     this.zHistory.fill(this.centerZ[i], i * HISTORY, (i + 1) * HISTORY)
+  }
+
+  private seedFins(i: number, phase: number) {
+    this.finPhase[i] = phase
+    const fin = i * 4
+    this.fins[fin] = -0.10 * Math.sin(phase)
+    this.fins[fin + 1] = 0.10 * Math.sin(phase + 0.65)
+    this.fins[fin + 2] = 0.045 + 0.04 * Math.cos(phase)
+    this.fins[fin + 3] = 0.045 + 0.04 * Math.cos(phase + 0.65)
   }
 
   /** Export the independent coordinates and predictor state for the GPU solver. */
@@ -403,6 +420,17 @@ export class FoidSpines {
     }
   }
 
+  private bendStroke(i: number, heading: number, phase: number, effort: number, bend: number, response: number) {
+    const wave = clamp(effort * 0.72, 0.14, 0.70) * this.realtimeLoad
+    const base = i * N
+    for (let k = 0; k < N; k++) {
+      const along = (k + 0.5) * SEG
+      const angle = heading + bend * (0.32 - along) * this.realtimeBendGain[k]
+        + wave * along * along * Math.sin(phase - STROKE_PHASE_LAG * along) * this.realtimeWaveGain[k]
+      this.yaw[base + k] += (angle - this.yaw[base + k]) * response
+    }
+  }
+
   /** Drive a fixed-length spine with a traveling wave for the real-time school. */
   advanceRealtime(i: number, scale: number, command: SwimCommand, pace: number, dt: number, bounds: SwimBounds) {
     const oldX = this.centerX[i], oldZ = this.centerZ[i]
@@ -423,19 +451,16 @@ export class FoidSpines {
     this.centerZ[i] += Math.sin(course) * speed * dt
 
     const bend = clamp(turn * length / Math.max(0.16, speed), -1.25, 1.25)
-    const wave = clamp(command.effort * 0.72, 0.14, 0.70) * this.realtimeLoad
-    const base = i * N
-    for (let k = 0; k < N; k++) {
-      const along = (k + 0.5) * SEG
-      const angle = heading + bend * (0.32 - along) * this.realtimeBendGain[k]
-        + wave * along * along * Math.sin(command.phase - STROKE_PHASE_LAG * along) * this.realtimeWaveGain[k]
-      this.yaw[base + k] += (angle - this.yaw[base + k]) * Math.min(1, dt * 22)
-    }
+    const response = Math.min(1, dt * 22)
+    this.bendStroke(i, heading, command.phase, command.effort, bend, response)
     const fin = i * 4
     const sweep = Math.sin(command.phase) * 0.025 * command.effort
     const banking = clamp(turn * 0.055, -0.13, 0.13)
-    this.fins[fin] = -sweep + banking; this.fins[fin + 1] = sweep + banking
-    this.fins[fin + 2] = this.fins[fin + 3] = 0.045 + command.brake * 0.09
+    const feather = 0.045 + command.brake * 0.09
+    this.fins[fin] += (-sweep + banking - this.fins[fin]) * response
+    this.fins[fin + 1] += (sweep + banking - this.fins[fin + 1]) * response
+    this.fins[fin + 2] += (feather - this.fins[fin + 2]) * response
+    this.fins[fin + 3] += (feather - this.fins[fin + 3]) * response
 
     this.updatePose(i, scale)
     const clearance = 0.025 + scale * 0.08

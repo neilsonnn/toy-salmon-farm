@@ -7,8 +7,7 @@ import { sceneErrorMessage, toTanksSceneError, type TanksSceneError } from './er
 import { hideOpening, resetOpening, revealOpening } from './opening'
 import './style.css'
 
-// Vite removes this import and all debug controls from the production build.
-const DevControls = import.meta.env.DEV ? lazy(() => import('./DevControls')) : null
+const SettingsControls = lazy(() => import('./SettingsControls'))
 const captureOpening = import.meta.env.DEV && new URLSearchParams(location.search).has('opening')
 const TRAIT_APPLY_DELAY = 300
 
@@ -19,8 +18,8 @@ export default function Tanks() {
   const [error, setError] = useState<TanksSceneError | null>(null)
   const [generation, setGeneration] = useState(0)
   const [paused, setPaused] = useState(() => captureOpening || window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [maxDepth, setMaxDepth] = useState(() => DevControls && !captureOpening ? readMaxDepth() : FISH_DEPTH.default)
-  const [fishTraits, setFishTraits] = useState(() => DevControls && !captureOpening ? readFishTraits() : FISH_TRAITS)
+  const [maxDepth, setMaxDepth] = useState(() => captureOpening ? FISH_DEPTH.default : readMaxDepth())
+  const [fishTraits, setFishTraits] = useState(() => captureOpening ? FISH_TRAITS : readFishTraits())
   const [appliedFishTraits, setAppliedFishTraits] = useState(fishTraits)
   const [fallbackEnvironment, setFallbackEnvironment] = useState(false)
   const restoreRef = useRef<{
@@ -43,7 +42,7 @@ export default function Tanks() {
     let cancelReveal: (() => void) | undefined
     const restore = restoreRef.current
     const startingDepth = maxDepthRef.current
-    const startingAppearance = restore?.appearance ?? (DevControls && !captureOpening ? readAppearance() : DEFAULT_APPEARANCE)
+    const startingAppearance = restore?.appearance ?? (captureOpening ? DEFAULT_APPEARANCE : readAppearance())
     const showOpening = !restore && isDefaultAppearance(startingAppearance)
       && startingDepth === FISH_DEPTH.default && sameFishTraits(appliedFishTraits, FISH_TRAITS)
     setError(null); setFallbackEnvironment(false)
@@ -116,7 +115,7 @@ export default function Tanks() {
   useEffect(() => { if (revealed) sceneRef.current?.setPaused(paused) }, [paused, revealed])
   useEffect(() => {
     sceneRef.current?.setMaxDepth(maxDepth)
-    if (DevControls && !captureOpening) saveMaxDepth(maxDepth)
+    if (!captureOpening) saveMaxDepth(maxDepth)
   }, [maxDepth])
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -156,11 +155,11 @@ export default function Tanks() {
         </svg>
         Feed
       </button>
-      {DevControls && <Suspense fallback={null}>
-        <DevControls sceneRef={sceneRef} paused={paused} setPaused={setPaused}
+      <Suspense fallback={null}>
+        <SettingsControls sceneRef={sceneRef} paused={paused} setPaused={setPaused}
           maxDepth={maxDepth} setMaxDepth={setMaxDepth} fallbackEnvironment={fallbackEnvironment}
           fishTraits={fishTraits} onFishTraitsChange={changeFishTraits} />
-      </Suspense>}
+      </Suspense>
     </div>}
     <p className="sr-only">Drag with either mouse button or one finger to orbit. Move two fingers together to orbit and pinch to zoom during the same gesture. Scroll with a mouse or trackpad, or middle-drag to zoom. Hold Shift while scrolling to orbit. Tap the water to create a ripple. Use Feed or press F to scatter food. Space pauses or resumes, and R resets the view. Reduced motion starts the scene paused.</p>
   </div>

@@ -36,7 +36,7 @@ export class FishPhysicsRunner {
         worker.onerror = event => this.fail(event.message || 'The fish simulation worker was interrupted.')
         this.send(shard, { type: 'init', seed: school.seed, mask: range.mask, start: range.start, end: range.end,
           mainPopulation: main, realtime: school.realtime, personality: school.getSwimPersonality(), fishTraits: school.fishTraits,
-          strokeBalance: school.spines.getStrokeBalance(), maxDepth: school.getMaxDepth(), emergeFromDepth: school.emergeFromDepth })
+          strokeBalance: school.spines.getStrokeBalance(), maxDepth: school.getMaxDepth() })
       }
     } catch {
       // Worker construction can be unavailable under an embedding policy. At this

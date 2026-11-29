@@ -1,5 +1,5 @@
 import { angleDelta, FISH_LENGTH, FoidSpines, SPINE_LINKS, SPINE_POINTS, type SwimCommand } from './locomotion'
-import { clampMaxDepth, FISH_DEPTH, SWIM_DEPTH_REFERENCE } from './depth'
+import { clampMaxDepth, FISH_DEPTH } from './depth'
 import { FISH_TRAITS, normalizeFishTraits, type FishTraits } from './fishTraits'
 import { BREAD_SURFACE_DEPTH, type BreadTarget } from './breadTargets'
 import {
@@ -77,7 +77,6 @@ export function seededRandom(seed: number) {
   return Object.assign(next, { cursor: () => value >>> 0 })
 }
 const TAU = Math.PI * 2
-const START_DEPTH_BLEND = 0.52
 const CELL = 0.9
 const COLS = Math.ceil(2 * Math.max(...PENS.map(pen => pen.halfWidth)) / CELL)
 const ROWS = Math.ceil(2 * Math.max(...PENS.map(pen => pen.halfLength)) / CELL)
@@ -189,14 +188,12 @@ export class FishSchool extends SchoolClock {
   private personality = SWIM_PERSONALITY
   private sensingParity = 0
   readonly fishTraits: Readonly<FishTraits>
-  readonly emergeFromDepth: boolean
   constructor(readonly seed = 81571, private readonly activePenMask = (1 << PENS.length) - 1,
-    options: { mainPopulation?: number; realtime?: boolean; fishTraits?: Readonly<FishTraits>; maxDepth?: number; emergeFromDepth?: boolean } = {}) {
+    options: { mainPopulation?: number; realtime?: boolean; fishTraits?: Readonly<FishTraits>; maxDepth?: number } = {}) {
     const mainPopulation = options.mainPopulation ?? MAIN_TANK_FISH_COUNT
     super(FISH_COUNT - MAIN_TANK_FISH_COUNT + mainPopulation)
     this.mainPopulation = mainPopulation
     this.realtime = options.realtime ?? false
-    this.emergeFromDepth = options.emergeFromDepth ?? false
     this.maxDepth = clampMaxDepth(options.maxDepth)
     this.fishTraits = options.fishTraits ? normalizeFishTraits(options.fishTraits) : FISH_TRAITS
     this.x = new Float32Array(this.count)
@@ -257,8 +254,7 @@ export class FishSchool extends SchoolClock {
     const random = this.random = seededRandom(seed)
     const { minSize, maxSize, minSpeed, maxSpeed } = this.fishTraits
     const waterColumn = this.maxDepth - FISH_DEPTH.surfaceClearance
-    const referenceColumn = SWIM_DEPTH_REFERENCE - FISH_DEPTH.surfaceClearance
-    const depthBlend = this.emergeFromDepth ? START_DEPTH_BLEND : 0
+    const shallowest = Math.max(FISH_DEPTH.surfaceClearance, this.maxDepth * 0.25)
     const sizeScale = (maxSize - minSize) / (COHORT_SIZE_RANGE.max - COHORT_SIZE_RANGE.min)
     const sizeOffset = minSize - COHORT_SIZE_RANGE.min * sizeScale
     let i = 0
@@ -283,11 +279,9 @@ export class FishSchool extends SchoolClock {
         this.x[i] = pen.x + directionX * pen.halfWidth * radius
         this.z[i] = pen.z + directionZ * pen.halfLength * radius
         this.heading[i] = Math.atan2(directionX ** 3 / pen.halfWidth, -(directionZ ** 3) / pen.halfLength) + (random() - 0.5) * 0.13
-        const cruisingDepth = 0.2 + random() ** 1.1 * 1.08
-        const lane = (cruisingDepth - FISH_DEPTH.surfaceClearance) / referenceColumn
-        this.settledLane[i] = lane
-        // Begin below the cruising lane so the school swims up into view.
-        this.depth[i] = FISH_DEPTH.surfaceClearance + (lane + (1 - lane) * depthBlend) * waterColumn
+        const depth = shallowest + random() ** 1.1 * (this.maxDepth - shallowest)
+        this.settledLane[i] = (depth - FISH_DEPTH.surfaceClearance) / waterColumn
+        this.depth[i] = depth
         this.cruiseSpeed[i] = minSpeed + random() ** 1.15 * (maxSpeed - minSpeed)
         this.speed[i] = Math.max(MIN_SWIM_SPEED, this.cruiseSpeed[i] * (0.8 + random() * 0.2))
         this.speedRequest[i] = this.speed[i]
@@ -314,11 +308,12 @@ export class FishSchool extends SchoolClock {
         this.roamPhase[i] = random() * TAU
         this.roamRate[i] = 0.07 + random() * 0.11
         this.roamAmplitude[i] = 0.18 + random() * 0.42
-        this.spines.initialize(i, this.heading[i], this.length[i], this.x[i], this.z[i], this.speed[i])
+        const stroke = { phase: this.phase[i], effort: this.effort[i] }
+        this.spines.initialize(i, this.heading[i], this.length[i], this.x[i], this.z[i], this.speed[i], stroke)
         const oldX = this.x[i], oldZ = this.z[i]
         this.placeInsidePen(i)
         this.flowCenterX[i] += this.x[i] - oldX; this.flowCenterZ[i] += this.z[i] - oldZ
-        this.spines.initialize(i, this.heading[i], this.length[i], this.x[i], this.z[i], this.speed[i])
+        this.spines.initialize(i, this.heading[i], this.length[i], this.x[i], this.z[i], this.speed[i], stroke)
         this.flowCenterX[i] += this.spines.centroidX[i]; this.flowCenterZ[i] += this.spines.centroidZ[i]
         this.nextFlowX[i] = this.flowCenterX[i]; this.nextFlowZ[i] = this.flowCenterZ[i]
         this.nextCurvature[i] = this.curvature[i]
